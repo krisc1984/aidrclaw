@@ -1,0 +1,120 @@
+spring:
+  application:
+    name: aidrclaw
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/aidrclaw
+    username: postgres
+    password: 123456
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+
+  # 数据库版本管理：自动执行 aidrclaw-core 中的 db/migration 脚本
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    validate-on-migrate: true
+
+  servlet:
+    multipart:
+      max-file-size: 512MB
+      max-request-size: 512MB
+
+  jackson:
+    time-zone: Asia/Shanghai
+    default-property-inclusion: non_null
+
+server:
+  port: 8080
+  shutdown: graceful
+
+# MyBatis 配置必须放在顶层，写成 spring.mybatis 不会生效
+mybatis:
+  mapper-locations: classpath:mappers/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+
+# 加密密钥库（生产环境务必通过环境变量覆盖口令）
+encryption:
+  keystore:
+    path: ${AIDRCLAW_KEYSTORE_PATH:./data/keystore/aidrclaw.jceks}
+    password: ${AIDRCLAW_KEYSTORE_PASSWORD:aidrclaw-dev}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when_authorized
+
+logging:
+  level:
+    com.aidrclaw: DEBUG
+    org.springframework: INFO
+
+# 插件初始化配置：key 为插件 ID（PluginMetadata.getPluginId()）
+plugins:
+  local-storage:
+    base-path: ./data/recordings
+  minio-storage:
+    endpoint: http://localhost:9000
+    access-key: minioadmin
+    secret-key: minioadmin
+    bucket: dual-recording
+    region: us-east-1
+  encryption-archive:
+    storage-plugin-id: local-storage
+    master-key: ${AIDRCLAW_MASTER_KEY:changeit-dev-only}
+  asr:
+    asr.service.url: http://localhost:8000
+  face:
+    face.service.url: http://localhost:8001
+  tts:
+    tts.service.url: http://localhost:8002
+
+minio:
+  endpoint: http://localhost:9000
+  access-key: minioadmin
+  secret-key: minioadmin
+  bucket: dual-recording
+  region: us-east-1
+
+# AI Services Configuration
+ai:
+  asr:
+    enabled: true
+    service:
+      url: http://localhost:8000
+    timeout: 5000
+    retry: 3
+    sample-rate: 16000
+
+  face:
+    enabled: true
+    service:
+      url: http://localhost:8001
+    timeout: 3000
+    threshold:
+      match: 0.60
+      liveness: 0.50
+    quality:
+      min-face-size: 80
+
+  tts:
+    enabled: true
+    service:
+      url: http://localhost:8002
+    timeout: 3000
+    voice:
+      default-speaker: default
+      speed: 1.0
+    max-text-length: 500

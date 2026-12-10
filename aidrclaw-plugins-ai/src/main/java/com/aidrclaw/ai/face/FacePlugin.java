@@ -11,7 +11,6 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.Base64;
@@ -20,7 +19,6 @@ import java.util.List;
 import java.util.Map;
 
 @Slf4j
-@Component
 public class FacePlugin implements Plugin {
 
     private static final String PLUGIN_ID = "face";

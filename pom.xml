@@ -26,8 +26,10 @@
         <module>aidrclaw-plugin-api</module>
         <module>aidrclaw-core</module>
         <module>aidrclaw-plugins-storage</module>
-        <module>aidrclaw-plugins-flow</module>
         <module>aidrclaw-plugins-capture-web</module>
+        <module>aidrclaw-plugins-ai</module>
+        <module>aidrclaw-app</module>
+        <module>aidrclaw-plugins-flow</module>
     </modules>
 
     <!-- 属性配置 -->
@@ -45,6 +47,8 @@
         <lombok.version>1.18.32</lombok.version>
         <guava.version>33.1.0-jre</guava.version>
         <jackson.version>2.17.0</jackson.version>
+        <!-- 默认排除集成测试（@Tag("integration")，需要 MinIO/数据库等外部依赖） -->
+        <test.excluded.groups>integration</test.excluded.groups>
     </properties>
 
     <!-- 依赖管理 -->
@@ -114,6 +118,16 @@
                 <artifactId>aidrclaw-plugins-flow</artifactId>
                 <version>${project.version}</version>
             </dependency>
+            <dependency>
+                <groupId>com.aidrclaw</groupId>
+                <artifactId>aidrclaw-plugins-capture-web</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.aidrclaw</groupId>
+                <artifactId>aidrclaw-plugins-ai</artifactId>
+                <version>${project.version}</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -137,6 +151,9 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
+                <configuration>
+                    <excludedGroups>${test.excluded.groups}</excludedGroups>
+                </configuration>
             </plugin>
 
             <!-- JAR 插件 -->
@@ -147,5 +164,15 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- 运行需要外部依赖（MinIO、数据库等）的集成测试 -->
+        <profile>
+            <id>integration-tests</id>
+            <properties>
+                <test.excluded.groups>none</test.excluded.groups>
+            </properties>
+        </profile>
+    </profiles>
 
 </project>

@@ -82,6 +82,13 @@
             <groupId>org.springframework</groupId>
             <artifactId>spring-expression</artifactId>
         </dependency>
+
+        <!-- Nashorn：JDK 15+ 已移除内置 JS 引擎，流程条件表达式（rule engine）依赖它 -->
+        <dependency>
+            <groupId>org.openjdk.nashorn</groupId>
+            <artifactId>nashorn-core</artifactId>
+            <version>15.4</version>
+        </dependency>
         
         <!-- sensitive-word 敏感词库（DFA 算法） -->
         <dependency>

@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.aidrclaw</groupId>
+        <artifactId>aidrclaw-parent</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>aidrclaw-app</artifactId>
+    <packaging>jar</packaging>
+    <name>aidrclaw-app</name>
+    <description>智能双录系统 - 可执行启动模块（Web + Actuator + 全部插件）</description>
+
+    <properties>
+        <java.version>17</java.version>
+    </properties>
+
+    <dependencies>
+        <!-- 核心引擎 -->
+        <dependency>
+            <groupId>com.aidrclaw</groupId>
+            <artifactId>aidrclaw-core</artifactId>
+        </dependency>
+
+        <!-- 内置插件 -->
+        <dependency>
+            <groupId>com.aidrclaw</groupId>
+            <artifactId>aidrclaw-plugins-storage</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.aidrclaw</groupId>
+            <artifactId>aidrclaw-plugins-capture-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.aidrclaw</groupId>
+            <artifactId>aidrclaw-plugins-ai</artifactId>
+        </dependency>
+
+        <!-- Web 容器 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+
+        <!-- 健康检查与指标 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- 数据库版本管理 -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <mainClass>com.aidrclaw.AidrclawApplication</mainClass>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>repackage</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>
