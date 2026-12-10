@@ -1,0 +1,267 @@
+# aidrclaw 智能双录系统：现状分析与开发／测试计划
+
+> 分析基准：仓库当前工作区（master 分支，HEAD `b50666b`，含未提交改动），2026-12-10。
+> 结论均来自实际代码与本地构建验证，不是照抄 `.planning/STATE.md` 的完成度声明。
+
+---
+
+## 一、现状快照
+
+**定位**：金融理财／基金销售场景的私有化双录平台，微内核 + 插件化 + Agent 引导 + 预质检。
+
+**技术栈（实际）**
+
+| 层 | 实现 |
+|---|---|
+| 后端 | Java 17（编译目标）、Spring Boot 3.2.4、MyBatis 3.0.3、PostgreSQL、Guava EventBus、sensitive-word 0.29.5 |
+| 前端 | React 18 + TypeScript + Vite 5 + Tailwind + shadcn 风格组件 + React Flow 11 |
+| AI 服务 | Python FastAPI 三个独立服务（FunASR / InsightFace / TTS），端口 8000/8001/8002，Docker Compose 编排 |
+| 移动端 | React Native 骨架（仅 App.tsx + 3 个组件，无原生模块） |
+
+**规模与构建实测**
+
+- Java：109 个文件、约 8,900 行；TypeScript：44 个文件、约 3,850 行。
+- 6 个 Maven 模块，其中 `aidrclaw-plugins-flow` **只有 pom、零源码**。
+- `mvn compile`：**BUILD SUCCESS**（全部 6 模块）。
+- `mvn test`：**BUILD FAILURE**，`AiIntegrationTest` 编译错误 7 处，整个测试生命周期被阻断（日志见 `.planning/test-check.log`）。
+- `admin-react` `npm run build`：**成功**，产物 405 KB（gzip 133 KB），说明前端类型检查与打包是通的（日志见 `.planning/frontend-build.log`）。
+
+---
+
+## 二、逐层完成度评估
+
+| 模块 | 规划状态 | 实际状态 | 主要缺口 |
+|---|---|---|---|
+| 01 插件内核 | ✅ Complete | **可用**：`Plugin`/`PluginContext`/`PluginResult`、ServiceLoader 加载、`PluginManager`、`plugin_instance` 表 | 无热插拔（无卸载／版本升级／运行态监控）；插件参数未落库；`spring.mybatis` 配置键位置错误 |
+| 02 采集插件 | ✅ Complete | **半成品**：`WebCapturePlugin` 121 行 + 单个 `POST /api/capture/web/upload` 整文件上传 | 无 WebSocket 信令，WebRTC 无法建连；无分片／断点续传；RN 端无原生采集实现 |
+| 03 存储插件 | ✅ Complete | **可用但不能被加载**：Local/MinIO/加密归档三个插件共 700 行，AES-GCM 工具有测试 | `META-INF/services` 只注册了 `LocalStoragePlugin`，MinIO 与加密插件不参与加载；无下载／回放接口 |
+| 04 AI 插件 | ✅ Complete | **未集成**：`AsrPlugin`/`FacePlugin`/`TtsPlugin` 放在**根目录** `src/main/java`，不属于任何模块，不参与编译；Python 服务是真实现（FunASR/InsightFace） | 需新建 `aidrclaw-plugins-ai` 模块承接；`AiIntegrationTest` 引用这些类导致测试编译失败 |
+| 05 流程引擎 | ✅ Complete | **质量最好的部分**：Definition/Node/Transition/Loader/Engine/Instance + 重试、超时、SpEL 规则引擎，2 套 YAML 流程（基金／理财） | 实例仅内存态，不落 `flow_session`；无对外 API；设计器画完无法回写 YAML |
+| 06 Agent 域 | ✅ Complete | **基本没建**：`VirtualAgentService` 不存在；无 EasyRules 依赖、无 `business_rules` 表与 `V6_2` 迁移；`DialogTreeManager` 从库加载是 TODO，直接抛异常；`ProcessDecisionAgent` 的 JSON 动作解析是 TODO | 对话树存储、决策动作执行、虚拟坐席服务、前端 store/hook 全部缺失 |
+| 07 质检 | ✅ Complete | **规则链完整**：敏感词、话术完整性、评分、异步触发（线程池 + 3 分钟超时） | 报告不落库、不发通知（两处 TODO）；无 `quality_report` 表；零单元测试 |
+| 08 后台／客户端 | ⏸ 待执行（SUMMARY 实为"已规划"） | **纯 UI**：7 个页面全部用 `MOCK_PLUGINS`/`MOCK_RECORDINGS`/`MOCK_RESULTS`，全仓库**零** `fetch`/`axios` 调用 | 后端无业务 API、无登录鉴权、无邀请实体与 token 校验、录制页未接信令 |
+
+**总体判断**：当前是"插件内核 + 流程引擎骨架 + 一套高保真前端原型"，不是一个可运行的双录系统。`.planning/STATE.md` 标记的 8/8 阶段完成与代码事实不符——Phase 06、08 的 SUMMARY 本身就是"已规划、待执行"，但被 STATE 汇总成了 Complete。
+
+数据库只有 4 张表（`flow_session`、`flow_state_history`、`storage_file`、`plugin_instance`），且**没有 Flyway 依赖，迁移脚本从未被执行过**。
+
+---
+
+## 三、阻断性问题（P0：先修这些，否则后续都是空转）
+
+| 编号 | 问题 | 证据 | 处理 |
+|---|---|---|---|
+| P0-1 | `mvn test` 编译失败，测试全废 | `AiIntegrationTest` 调 `result.getMessage()`（应为 `getErrorMessage()`），且未 import `PluginMetadata` | 改 7 处调用 + 补 import，10 分钟可修 |
+| P0-2 | 后端没有 Web 层 | `aidrclaw-core/pom.xml` 只有 `spring-boot-starter`，无 web/actuator；无 `spring-boot-maven-plugin`，`application.yml` 的 `server.port: 8080` 不生效 | 新建 `aidrclaw-app` 启动模块（引入 core + web + actuator + 全部插件），core 退化为库 |
+| P0-3 | MyBatis 配置键错位 | `application.yml` 写成 `spring.mybatis.*`，正确是顶层 `mybatis.*` | 移出 `spring` 节点，否则 `mapper-locations` 静默失效 |
+| P0-4 | 迁移脚本不执行 | 有 `db/migration/V1__init.sql`、`V2__*.sql`，但 pom 无 Flyway | 加 `flyway-core` + `flyway-database-postgresql`，`baseline-on-migrate` |
+| P0-5 | MinIO／加密插件加载不到 | `aidrclaw-plugins-storage/.../services/com.aidrclaw.plugin.Plugin` 只有一行 `LocalStoragePlugin` | 补齐两行；并把"插件注册"写进开发规范 |
+| P0-6 | AI 插件游离于构建 | 根目录 `src/main/java/com/aidrclaw/ai/**` 不在任何 `<module>` 内 | 移到新模块 `aidrclaw-plugins-ai`，注册 ServiceLoader |
+| P0-7 | 卫生问题 | 空模块 `aidrclaw-plugins-flow`；根目录 `nul`、`record-page`、`record-page-full`、`invite-page`、`client-record-page` 等调试产物 | 删除或归入 `docs/debug/`；空模块要么补实现要么移除 |
+
+另建议 P0-8：把 `@SpringBootTest` 的 4 个测试（`PluginLoaderTest`、`CaptureConfigTest`、`LocalStoragePluginTest`、`AiIntegrationTest`）改成带 `test` profile 的独立数据源（H2 或 Testcontainers），否则 CI 里永远跑不起来。
+
+---
+
+## 四、待开发清单（按迭代拆分，每项可独立验收）
+
+### 迭代 0：工程化收口（约 1 周）
+- **D-01** 修复 P0-1～P0-7，`mvn verify` 与 `npm run build` 全绿，接入 CI（GitHub Actions：JDK 17 + Node 18 + 缓存）。
+- **D-02** 建 `aidrclaw-app` 启动模块，`java -jar` 可起，`/actuator/health` 返回 UP。
+- **D-03** 落地 Flyway，`docker compose` 一键起 PostgreSQL + MinIO，`/actuator/health` 显示 db、minio 均 UP。
+- **D-04** 统一错误码与响应体（`ApiResponse<T>`），全局异常处理，OpenAPI（springdoc）可访问 `/swagger-ui`。
+- 验收：新人按 README 三条命令起环境，`mvn verify` 通过。
+
+### 迭代 1：跑通"一条完整双录"（约 2 周）
+- **D-05** 会话 API：`POST /api/sessions`（创建，返回 sessionId + 邀请 token）、`GET /api/sessions/{id}`、`POST /{id}/start|stop|abort`，状态机事件全部落 `flow_session` + `flow_state_history`。
+- **D-06** 录制上传：分片上传（`/upload/init`、`/chunk`、`/complete`）、断点续传、文件 SHA-256 校验、超时清理；上传完成触发存储编排（大小/敏感度选策略）。
+- **D-07** WebRTC 信令：`/ws/signaling`（Spring WebSocket），offer/answer/ICE 转发；前端 `useWebRTC` 改为真实信令（当前只 `getUserMedia`）。
+- **D-08** 存储落地：`storage_file` 落库（含 encrypted、storage_backend、hash、大小、时长）；注册 MinIO 与加密插件；录制完成自动加密归档。
+- **D-09** 回放：`GET /api/records/{id}/media`（Range 支持）+ 前端 `VideoPlayer` 接真。
+- 验收：浏览器录制 60 秒 → 分片上传 → 落 MinIO → 加密 → 记录可查可播，全链路无 Mock。
+
+### 迭代 2：Agent 引导 + 质检落库（约 2 周）
+- **D-10** 对话树：`dialog_tree` / `dialog_node` 表 + JSON 配置导入，替换 `DialogTreeManager` 的 TODO 异常；补 `DialogTreeManagerTest`。
+- **D-11** `VirtualAgentService`：`processTurn(sessionId, 用户输入)` → ASR 文本 → 意图（关键词/规则）→ 下一节点 + TTS 音频；状态存 `agent_state`。
+- **D-12** 决策 Agent：引入 EasyRules（或自研规则表 + SpEL），`business_rules` 表 + `V3__` 迁移，把 `ProcessDecisionAgent` 的 JSON 动作解析实现掉（跳转/重复讲解/转人工/终止）。
+- **D-13** 质检落库：`quality_report` / `violation_record` 表 + `V4__` 迁移；`QualityInspectionTrigger` 完成两处 TODO（保存 + 通知）；5 分钟内出报告可查。
+- **D-14** AI 插件联通：`AsrPlugin`/`TtsPlugin`/`FacePlugin` 进 `aidrclaw-plugins-ai` 并注册；AI 服务不可用时降级（跳过 TTS、仅文本引导）并有熔断。
+- 验收：无人工干预完成"身份核验→风险揭示→产品介绍→确认签字"四节点，产出质检报告（分数 + 违规词 + 缺失话术）。
+
+### 迭代 3：管理后台接真（约 2 周）
+- **D-15** 插件市场 API：`GET /api/plugins`、`POST /{id}/enable|disable`、`PUT /{id}/config`，版本信息读 `plugin_instance`；前端去掉 `MOCK_PLUGINS`。
+- **D-16** 流程定义 API：`GET/POST/PUT /api/flows`，设计器保存为 YAML（与服务端 `ProcessDefinitionLoader` 同构），支持发布/停用版本。
+- **D-17** 记录检索：按客户、时间、产品、合规状态分页筛选（`GET /api/records`），前端 `RecordList` 接真 + 服务端分页排序。
+- **D-18** 质检复核：`GET /api/quality`、`POST /{id}/review`（改结论、备注、复核人、时间），落 `review_record`。
+- **D-19** 登录与 RBAC：`/api/auth/login`（JWT）+ 角色（理财经理／合规管理员／系统管理员），前端路由守卫。
+- 验收：三个角色登录后，各自页面均来自真实接口，权限越界返回 403。
+
+### 迭代 4：邀请与客户端（约 1.5 周）
+- **D-20** 邀请：`invite` 表（token、过期时间、状态、客户信息），二维码内容为 `${base}/record/{sessionId}?token=`，一次性校验 + 过期回收。
+- **D-21** 客户端录制页：接信令 + 虚拟坐席 + 异常提示（遮挡/离席/噪音，先用前端 CV 粗判，后续接 AI-05）。
+- 验收：理财经理生成邀请 → 手机扫码 → 完成录制 → 后台立刻可见该记录。
+
+### 迭代 5：合规与加固（约 1.5 周）
+- **D-22** 审计日志（谁在何时看了／复核实录，留存 ≥6 个月）、文件哈希防篡改校验任务、TLS 1.3 配置说明。
+- **D-23** 可观测：结构化日志 + Micrometer 指标（在线会话数、上传吞吐、质检耗时）+ 关键告警。
+- **D-24** 并发压测（见测试计划），单节点 100 并发会话目标。
+- 验收：压测报告达标，审计可查，密钥不入库明文（KMS/环境变量）。
+
+---
+
+## 五、测试计划
+
+### 5.1 现状
+- 15 个 `*Test` 文件，覆盖插件、加密、流程模型、会话状态机、存储插件、采集配置；**质检域、Agent 域、流程引擎集成链路、任何 REST 接口零测试**。
+- 4 个 `@SpringBootTest` 绑真实上下文与外部依赖，无独立 test 配置；无 JaCoCo、无前端 E2E。
+
+### 5.2 分层策略与门槛
+
+| 层级 | 工具 | 覆盖对象 | 门槛 |
+|---|---|---|---|
+| 单元 | JUnit 5 + Mockito | 状态机、规则引擎、质检规则、加密、存储策略 | 核心包行覆盖 ≥ 70% |
+| 集成 | Spring Boot Test + Testcontainers（PostgreSQL、MinIO） | Mapper、Flyway、存储编排、插件加载 | 关键链路 100% 用例通过 |
+| 契约 | WireMock 模拟 8000/8001/8002 | AI 插件请求/响应、超时、降级 | 正常 + 超时 + 5xx 三类 |
+| 接口 | MockMvc / REST Assured | 全部 `/api/**` | 每个端点 ≤ 正例 1 + 异常 2 |
+| 前端 | Vitest + Testing Library | hooks、状态机展示、表单校验 | 核心组件有测试 |
+| E2E | Playwright | 邀请→录制→上传→质检→复核 | 主流程 1 条 + 异常 3 条 |
+
+### 5.3 必补用例（优先级从高到低）
+
+| 编号 | 模块 | 用例 | 断言要点 |
+|---|---|---|---|
+| T-01 | 会话 | 状态机全路径：IDLE→INITIALIZING→RECORDING→INSPECTING→COMPLETED | 非法跃迁抛异常；每次跃迁落 history |
+| T-02 | 会话 | 录制中断网 → ERROR → 恢复重录 | 状态可回退且不丢已上传分片 |
+| T-03 | 存储 | 分片上传 + 断点续传 + 哈希校验 | 合并后 hash 一致；乱序分片可重组 |
+| T-04 | 存储 | 加密归档后解密还原 | 字节级一致；密钥轮换后旧文件可解 |
+| T-05 | 存储 | MinIO 不可用 → 降级本地盘 | 记录标记 storage_backend，不丢文件 |
+| T-06 | 插件 | 三个 storage 插件均被 ServiceLoader 加载 | `getLoadedPluginCount() >= 3` |
+| T-07 | 插件 | 插件 execute 抛异常 / 超时 | 主流程不崩，返回明确错误码 |
+| T-08 | 流程 | YAML 加载 → 执行 → 条件跳转（人脸失败重试 3 次） | 重试计数与最终分支正确 |
+| T-09 | 流程 | 节点超时 → 重复讲解 → 仍超时终止 | 事件序列与耗时符合配置 |
+| T-10 | 质检 | 严重违规词"保本保收益" | 判定不通过、扣 20、命中位置准确 |
+| T-11 | 质检 | 话术缺"风险揭示" | 完成率 75% < 80%，扣 20 |
+| T-12 | 质检 | 白名单词不误报 | 命中为 0 |
+| T-13 | 质检 | 2 分钟音频异步质检 | 5 分钟内出报告，线程池不被打满 |
+| T-14 | Agent | 对话树缺失 → 明确业务异常（非 NPE） | 错误码可读 |
+| T-15 | Agent | 客户答非所问 2 次 → 重复讲解 → 3 次转人工 | 决策动作与规则一致 |
+| T-16 | 接口 | 无 token / 过期 token 访问录制页 | 401/403，不泄露 session 数据 |
+| T-17 | 接口 | 越权：理财经理查他人记录 | 403 且审计留痕 |
+| T-18 | 前端 | 设计器保存 → 服务端 YAML → 重新加载 | 节点/连线/条件无损往返 |
+
+### 5.4 手工／合规 UAT 剧本（业务方验收用）
+1. 理财经理 A 创建会话并生成邀请 → 客户 B 扫码 → 身份核验（正例 + 人脸不匹配重试）→ 风险揭示（漏读一句，看质检是否标出）→ 产品介绍 → 确认签字 → 提交。
+2. 异常场景：中途关摄像头（遮挡）、离席 30 秒、环境噪音、网络断开 10 秒后恢复。
+3. 合规管理员复核：报告分数、违规片段定位、改判结论并填写理由，检查审计记录。
+4. 记录检索：按产品/日期/合规状态交叉筛选，回放拖动进度条。
+
+### 5.5 非功能
+- **性能**：单节点 100 并发会话（JMeter/k6，模拟分片上传 1 MB × 60 + 信令保活），观察 CPU、GC、连接池；质检 5 分钟 SLO。
+- **安全**：TLS 1.3、密码/MINIO 密钥不入库、上传白名单与大小限制、SQL 注入与越权扫描、文件哈希抽检。
+- **兼容**：Chrome/Edge/Safari 最新两版 + iOS Safari、Android Chrome；移动端 RN 骨架暂不纳入。
+
+### 5.6 准入准出
+- 准入：`mvn verify` 绿、镜像可起、Flyway 迁移成功、测试数据脚本可用。
+- 准出：P0/P1 缺陷清零，核心覆盖率 ≥70%，E2E 主流程 + 3 条异常通过，压测与安全报告签字。
+
+---
+
+## 六、里程碑与投入估算
+
+| 迭代 | 内容 | 工期（2 人） | 交付判定 |
+|---|---|---|---|
+| 0 | 工程化收口、CI、Flyway、启动模块 | 1 周 | 一条命令起环境 |
+| 1 | 会话 + 上传 + 信令 + 存储 + 回放 | 2 周 | 真实录一条可播 |
+| 2 | Agent + 质检落库 + AI 联通 | 2 周 | 全流程无人工，出报告 |
+| 3 | 后台四页面接真 + 登录 RBAC | 2 周 | 三角色可用 |
+| 4 | 邀请 + 客户端 | 1.5 周 | 扫码即录 |
+| 5 | 合规、可观测、压测 | 1.5 周 | 达 SLO |
+
+合计约 **10 周 / 2 人**。若只有 1 人，按 1.8 倍折算约 18 周；建议迭代 1 与迭代 2 的质检部分并行给第二人。
+
+---
+
+## 七、风险
+
+| 风险 | 影响 | 应对 |
+|---|---|---|
+| WebRTC 在私有化网络（无公网 STUN）建连困难 | 迭代 1 卡壳 | 部署内网 TURN（coturn），先做同网段验证 |
+| 状态文档与实际严重不符，后续排期失真 | 计划失控 | 每次迭代末回写 STATE/ROADMAP，Done 必须有测试与接口证据 |
+| AI 服务依赖大模型镜像（FunASR/InsightFace），离线环境拉取困难 | 私有化交付延迟 | 提前做镜像离线包与降级开关（纯文本引导） |
+| 质检准确率被业务当成"合规结论" | 合规风险 | 明确定位为"预质检，人工复核为准"，报告页显著提示 |
+| 未提交改动与新模块并存，易冲突 | 返工 | 迭代 0 先合并／清理工作区，之后一迭代一分支 |
+
+---
+
+## 附：本次实测命令与结果
+
+```text
+mvn -B -DskipTests compile   → BUILD SUCCESS（6 模块，2.4s）
+mvn -B test                  → BUILD FAILURE（AiIntegrationTest 7 处编译错误，后续模块 SKIPPED）
+npm run build (admin-react)  → 成功，dist 405.89 kB / gzip 132.95 kB
+java -version                → 21.0.11（项目编译目标为 17）
+```
+
+日志留存：`.planning/build-check.log`、`.planning/test-check.log`、`.planning/frontend-build.log`。
+
+---
+
+## 八、执行进展：P0 攻坚结果（2026-12-10）
+
+> 本节记录计划落地后的真实执行状态，全部结论有构建/启动日志支撑。
+
+### 8.1 结果总览
+
+| 验证项 | 修复前 | 修复后 |
+|---|---|---|
+| `mvn test` | BUILD FAILURE（编译错 + 多处失败） | **BUILD SUCCESS，8 模块 82 用例全绿** |
+| 可执行 jar | 无（core 没有 boot 插件） | `aidrclaw-app/target/aidrclaw-app-1.0.0-SNAPSHOT.jar`（55 MB） |
+| 应用启动 | 无法启动（无 Web 层、无启动类所在模块） | **Tomcat 8080 启动成功，`/actuator/health` = UP** |
+| 建表 | 无 Flyway，脚本是 MySQL 语法 | Flyway 自动迁移 V1/V2 成功（已按 PostgreSQL 重写） |
+| 插件注册 | AI 插件不在任何模块内 | 6 个插件启动加载成功 |
+
+启动日志摘要（`.planning/app-start-3.log`）：
+
+```text
+Tomcat started on port 8080 (http)
+Started AidrclawApplication in 7.743 seconds
+成功加载 6 个插件，插件列表：[asr, encryption-archive, web-capture, face, tts, local-storage]
+```
+
+MinIO 未启动只会让 `minio-storage` 插件初始化失败并记 ERROR，**不阻断应用启动**（降级符合预期）。
+
+### 8.2 结构调整（P0-1 / P0-6）
+
+- 新增 `aidrclaw-plugins-ai`：把原先游离在根目录 `src/main/java` 的 AsrPlugin / FacePlugin / TtsPlugin 收进模块，并补 `META-INF/services` 注册。
+- 新增 `aidrclaw-app`：Spring Boot 启动模块（`AidrclawApplication` + `application.yml` + web/actuator/flyway/boot-maven-plugin），`aidrclaw-core` 退化为纯库。
+- 移除 storage / capture-web 两个模块的 `META-INF/services` 注册，改为纯 Spring Bean，避免插件被实例化两次（启动日志中的 "已存在，跳过加载" 即此前的双注册隐患）。
+
+### 8.3 修掉的真实缺陷（不只是让它编译过）
+
+| # | 缺陷 | 影响 | 处理 |
+|---|---|---|---|
+| 1 | `PluginContext.getConfig()/getInput()` 返回**不可变视图**，而 5 处代码往里 `putAll` | 上传接口、存储编排、加密归档、插件加载**运行时必崩** `UnsupportedOperationException` | 改为构造时传入配置/输入 |
+| 2 | `db/migration/V2` 是 MySQL 语法（`COMMENT` 列注释） | PostgreSQL 下 Flyway 直接失败，应用起不来 | 重写为 `ALTER TABLE ... ADD COLUMN` + `COMMENT ON COLUMN` |
+| 3 | `EncryptionKeyStore` 不是 Spring Bean | 加密归档插件注入失败，应用起不来 | 新增 `CryptoConfig`，路径/口令走 `encryption.keystore.*` |
+| 4 | `application.yml` 里 `spring.mybatis` 写错层级 | MyBatis 配置静默失效 | 提到顶层 `mybatis:` |
+| 5 | `EncryptionKeyStore` 加载 0 字节文件抛 EOFException，且 `destroy()` 会清零调用方口令数组 | 密钥库二次初始化失败 | 空文件视为新库 + 口令防御性拷贝 |
+| 6 | `EncryptionUtils` 测试断言 "不同 IV 密文相同" | 断言与 GCM 语义相反，掩盖真实行为 | 改为断言密文不同；密文长度按 明文+16(GCM tag)+12(IV) 校验 |
+| 7 | 规则引擎依赖 Nashorn | JDK 17/21 无内置 JS 引擎，7 个用例报 `Script engine not available` | 引入 `nashorn-core:15.4`；`executeAction` 变量回写修正（原 `retryCount` 永远为 0） |
+| 8 | `LocalStoragePlugin` 用 `Map.of` 装可能为 null 的主键 | mapper 未回填 id 时 NPE | 改 `HashMap` |
+| 9 | 4 个 `@SpringBootTest` 在无 boot 配置类的模块里 | 测试跑不起来 | 改为纯 JUnit / Mockito |
+| 10 | `ProcessInstanceTest` 取未定义节点 | 必然 null | 测试内注入节点定义 |
+
+### 8.4 测试分层（P0-2 的落地）
+
+- 根 pom 增加 `test.excluded.groups=integration`，surefire 默认排除 `@Tag("integration")`。
+- 需要真实 MinIO 的 `MinioStoragePluginTest` 已归类为集成测试。
+- 跑集成测试：`mvn test -Pintegration-tests`（需本地 MinIO）。
+
+### 8.5 仍未做（下一轮 P1）
+
+1. **前端接真**：`admin-react` 7 个页面仍是 Mock，零 `fetch/axios`；后端也没有对应的业务 REST 接口（目前只有 `/capture/upload` 一类插件接口）。
+2. **空模块 `aidrclaw-plugins-flow`**：只有 pom，无任何源码——需决定是补实现还是从构建里摘掉。
+3. **仓库卫生**：根目录调试产物 `record-page`、`record-page-full`、`invite-page`、`client-record-page`、`nul` 未清理（均未被 git 跟踪，不影响构建）。
+4. **CI**：GitHub Actions 未配置（建议 `mvn -B verify` + `npm ci && npm run build`）。
+5. **提交**：本轮改动全部留在工作区未提交，等你确认后再拆 commit（建议拆成"构造调整"、"缺陷修复"、"文档更新"三个）。
+6. **依赖升级**：Flyway 9.22.3 对 PostgreSQL 18 提示"版本未经测试"，生产前建议升到 Flyway 10.x。
