@@ -1,30 +1,29 @@
 package com.aidrclaw.core.rule;
 
 import javax.script.Bindings;
-import javax.script.ScriptEngine;
-import javax.script.ScriptEngineManager;
 import javax.script.SimpleBindings;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
  * 规则脚本上下文
- * 
- * 为 JavaScript 脚本提供变量绑定
- * 
+ *
+ * 为 JavaScript 脚本提供变量绑定。
+ * 绑定容器固定使用 {@link SimpleBindings}（底层 HashMap），
+ * 这样脚本执行后的变量赋值可以直接反映回上下文。
+ *
  * @author aidrclaw
  * @since 1.0.0
  */
 public class RuleScriptContext {
-    
+
     /**
      * 脚本变量绑定
      */
     private final Bindings bindings;
-    
+
     public RuleScriptContext() {
-        ScriptEngineManager manager = new ScriptEngineManager();
-        ScriptEngine engine = manager.getEngineByName("JavaScript");
-        this.bindings = engine != null ? engine.createBindings() : new SimpleBindings();
+        this.bindings = new SimpleBindings(new HashMap<>());
     }
     
     /**

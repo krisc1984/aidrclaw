@@ -31,10 +31,10 @@ public class UploadController {
                 file.getOriginalFilename(), file.getSize());
 
         try {
-            PluginContext context = new PluginContext();
             Map<String, Object> input = new HashMap<>();
             input.put("file", file);
-            context.getInput().putAll(input);
+            // PluginContext 的 input 为不可变视图，必须在构造时传入
+            PluginContext context = new PluginContext(null, input);
 
             PluginResult result = webCapturePlugin.execute(context);
 

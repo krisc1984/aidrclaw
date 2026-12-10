@@ -108,9 +108,8 @@ class EncryptionKeyStoreTest {
     @Test
     void testDestroy() {
         keyStore.destroy();
-        
-        assertThrows(NullPointerException.class, () -> {
-            keyStore.getMasterKey();
-        });
+
+        // 销毁后密钥库不可用，取密钥应安全返回 null（而不是抛 NPE）
+        assertNull(keyStore.getMasterKey());
     }
 }

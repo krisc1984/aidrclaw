@@ -41,7 +41,8 @@ class EncryptionUtilsTest {
         EncryptedData encrypted1 = EncryptionUtils.encrypt(data, key);
         EncryptedData encrypted2 = EncryptionUtils.encrypt(data, key);
 
-        assertArrayEquals(encrypted1.getCiphertext(), encrypted2.getCiphertext());
+        // GCM 模式下 IV 每次都随机，同一明文两次加密的密文必须不同（否则等于固定 IV，严重安全问题）
+        assertFalse(java.util.Arrays.equals(encrypted1.getCiphertext(), encrypted2.getCiphertext()));
         assertFalse(java.util.Arrays.equals(encrypted1.getIv(), encrypted2.getIv()));
     }
 
@@ -127,6 +128,7 @@ class EncryptionUtilsTest {
 
         EncryptedData encryptedData = EncryptionUtils.encrypt(data, key);
 
-        assertEquals(data.length + 12, encryptedData.getSize());
+        // 密文长度 = 明文 + GCM tag(16B)，getSize() 额外包含 IV(12B)
+        assertEquals(data.length + 16 + 12, encryptedData.getSize());
     }
 }

@@ -51,26 +51,24 @@ public class StorageOrchestrator {
     }
 
     private PluginResult saveEncrypted(InputStream inputStream, String businessType, String businessId) {
-        PluginContext context = new PluginContext();
         Map<String, Object> input = new HashMap<>();
         input.put("action", "saveEncrypted");
         input.put("inputStream", inputStream);
         input.put("businessType", businessType);
         input.put("businessId", businessId);
-        context.getInput().putAll(input);
+        PluginContext context = new PluginContext(null, input);
 
         log.info("使用加密归档插件保存文件");
         return encryptionArchivePlugin.execute(context);
     }
 
     private PluginResult saveToBackend(Plugin plugin, InputStream inputStream, String businessType, String businessId, String backend) {
-        PluginContext context = new PluginContext();
         Map<String, Object> input = new HashMap<>();
         input.put("action", "save");
         input.put("inputStream", inputStream);
         input.put("businessType", businessType);
         input.put("businessId", businessId);
-        context.getInput().putAll(input);
+        PluginContext context = new PluginContext(null, input);
 
         log.info("使用 {} 存储后端保存文件", backend);
         return plugin.execute(context);

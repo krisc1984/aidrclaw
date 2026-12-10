@@ -4,6 +4,7 @@ import com.aidrclaw.plugin.PluginContext;
 import com.aidrclaw.plugin.PluginMetadata;
 import com.aidrclaw.plugin.PluginResult;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
 
@@ -15,6 +16,13 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * MinIO 存储插件测试
+ *
+ * <p>需要本地运行的 MinIO（localhost:9000），因此标记为 integration，
+ * 默认不随 `mvn test` 执行；用 `mvn test -Pintegration-tests` 运行。
+ */
+@Tag("integration")
 class MinioStoragePluginTest {
 
     private MinioStoragePlugin plugin;

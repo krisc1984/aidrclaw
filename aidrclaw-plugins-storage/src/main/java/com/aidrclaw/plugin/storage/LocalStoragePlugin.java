@@ -18,6 +18,7 @@ import java.io.InputStream;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.Map;
 
 @Component
@@ -96,13 +97,14 @@ public class LocalStoragePlugin implements Plugin {
             storageFileMapper.insert(entity);
             
             logger.info("文件保存成功：{}, 大小：{} bytes", fileHash, fileBytes.length);
-            
-            return PluginResult.success(Map.of(
-                "fileId", entity.getId(),
-                "filePath", entity.getFilePath(),
-                "fileHash", fileHash,
-                "fileSize", entity.getFileSize()
-            ));
+
+            // 注意：mapper 未回填主键时 fileId 为 null，不能用 Map.of（不允许 null value）
+            Map<String, Object> resultData = new HashMap<>();
+            resultData.put("fileId", entity.getId());
+            resultData.put("filePath", entity.getFilePath());
+            resultData.put("fileHash", fileHash);
+            resultData.put("fileSize", entity.getFileSize());
+            return PluginResult.success(resultData);
             
         } catch (IOException e) {
             logger.error("保存文件失败", e);

@@ -88,15 +88,23 @@ public class RuleEngine {
         }
         
         logger.debug("Executing action: {}", action);
-        
-        // 设置上下文绑定
+
+        // 使用引擎自己创建的 Bindings：Nashorn 会把脚本中的赋值写入该绑定容器，
+        // 若直接传外部 SimpleBindings，赋值只存在于脚本全局对象里，无法回写。
+        javax.script.Bindings engineBindings = scriptEngine.createBindings();
         if (context != null) {
-            scriptEngine.setBindings((javax.script.Bindings) context.getBindings(), javax.script.ScriptContext.ENGINE_SCOPE);
+            engineBindings.putAll(context.getBindings());
         }
-        
+        scriptEngine.setBindings(engineBindings, javax.script.ScriptContext.ENGINE_SCOPE);
+
         // 执行动作
         scriptEngine.eval(action);
-        
+
+        // 将脚本执行后的变量回写到上下文
+        if (context != null) {
+            context.getBindings().putAll(engineBindings);
+        }
+
         logger.debug("Action executed successfully");
     }
     

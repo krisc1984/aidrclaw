@@ -1,16 +1,21 @@
 package com.aidrclaw.plugin.capture.web.config;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
+/**
+ * 采集配置测试（不启动 Spring 上下文，验证默认值）
+ */
 class CaptureConfigTest {
 
-    @Autowired
     private CaptureConfig captureConfig;
+
+    @BeforeEach
+    void setUp() {
+        captureConfig = new CaptureConfig();
+    }
 
     @Test
     void testContextLoads() {

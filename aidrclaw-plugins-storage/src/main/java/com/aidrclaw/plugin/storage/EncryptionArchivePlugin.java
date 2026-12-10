@@ -86,7 +86,6 @@ public class EncryptionArchivePlugin implements Plugin {
             String objectKey = "encrypted/" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd/HHmmss")) + "-" + UUID.randomUUID() + ".enc";
 
             InputStream encryptedStream = new ByteArrayInputStream(encryptedData.getCiphertext());
-            PluginContext storageContext = new PluginContext();
             Map<String, Object> storageInput = new HashMap<>();
             storageInput.put("action", "save");
             storageInput.put("inputStream", encryptedStream);
@@ -100,7 +99,8 @@ public class EncryptionArchivePlugin implements Plugin {
             metadata.put("businessType", businessType != null ? businessType : "default");
             metadata.put("businessId", businessId);
             storageInput.put("metadata", metadata);
-            storageContext.getInput().putAll(storageInput);
+            // PluginContext 的 input 为不可变视图，必须在构造时传入
+            PluginContext storageContext = new PluginContext(null, storageInput);
 
             Plugin storagePlugin = pluginManager.getPlugin(storagePluginId).orElse(null);
             if (storagePlugin == null) {
@@ -138,11 +138,11 @@ public class EncryptionArchivePlugin implements Plugin {
                 return PluginResult.error("缺少 fileId 参数");
             }
 
-            PluginContext storageContext = new PluginContext();
+            PluginContext storageContext;
             Map<String, Object> storageInput = new HashMap<>();
             storageInput.put("action", "load");
             storageInput.put("objectKey", fileId);
-            storageContext.getInput().putAll(storageInput);
+            storageContext = new PluginContext(null, storageInput);
 
             Plugin storagePlugin = pluginManager.getPlugin(storagePluginId).orElse(null);
             if (storagePlugin == null) {

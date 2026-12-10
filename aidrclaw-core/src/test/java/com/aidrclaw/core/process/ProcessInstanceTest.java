@@ -44,6 +44,12 @@ class ProcessInstanceTest {
         // 初始状态没有当前节点
         assertNull(instance.getCurrentNode());
 
+        // 定义中必须存在该节点，getCurrentNode 才能解析出来
+        ProcessNode node = new ProcessNode();
+        node.setNodeId("node-1");
+        node.setName("身份核验");
+        processDefinition.setNodes(new java.util.ArrayList<>(java.util.List.of(node)));
+
         // 设置当前节点后
         instance.setCurrentNodeId("node-1");
         ProcessNode currentNode = instance.getCurrentNode();

@@ -90,7 +90,8 @@ class RuleEngineTest {
         ruleEngine.executeAction("retryCount = retryCount + 1", scriptContext);
         
         // 验证
-        assertEquals(1, scriptContext.getBinding("retryCount"));
+        // Nashorn 的数字统一为 Double，按数值比较
+        assertEquals(1, ((Number) scriptContext.getBinding("retryCount")).intValue());
     }
 
     @Test

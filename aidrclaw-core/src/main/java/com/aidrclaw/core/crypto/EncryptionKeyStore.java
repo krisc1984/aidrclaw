@@ -25,13 +25,15 @@ public class EncryptionKeyStore {
 
     public void initialize(String keystorePath, char[] password) {
         this.keystorePath = keystorePath;
-        this.password = password;
+        // 防御性拷贝：destroy() 会清零内部密码，不能影响调用方持有的数组
+        this.password = password != null ? password.clone() : null;
 
         try {
             keyStore = KeyStore.getInstance(KEYSTORE_TYPE);
 
             File keystoreFile = new File(keystorePath);
-            if (keystoreFile.exists()) {
+            // 空文件（如仅被创建但未写入，或上次写入中断）视为新库，避免 KeyStore.load 抛 EOFException
+            if (keystoreFile.exists() && keystoreFile.length() > 0) {
                 try (FileInputStream fis = new FileInputStream(keystoreFile)) {
                     keyStore.load(fis, password);
                 }

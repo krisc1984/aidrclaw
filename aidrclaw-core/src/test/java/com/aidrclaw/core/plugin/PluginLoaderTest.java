@@ -1,22 +1,28 @@
 package com.aidrclaw.core.plugin;
 
 import com.aidrclaw.plugin.Plugin;
-import com.aidrclaw.plugin.PluginContext;
-import com.aidrclaw.plugin.PluginMetadata;
-import com.aidrclaw.plugin.PluginResult;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
+/**
+ * 插件加载器测试
+ *
+ * <p>不启动 Spring 上下文：直接 new PluginLoader()，通过 test classpath 下的
+ * META-INF/services 注册（MockPlugin）验证 ServiceLoader 加载逻辑，可在无数据库环境运行。
+ */
 class PluginLoaderTest {
 
-    @Autowired
     private PluginLoader pluginLoader;
+
+    @BeforeEach
+    void setUp() {
+        pluginLoader = new PluginLoader();
+        pluginLoader.loadAllPlugins();
+    }
 
     @Test
     void loadAllPlugins_shouldLoadMockPlugin() {
