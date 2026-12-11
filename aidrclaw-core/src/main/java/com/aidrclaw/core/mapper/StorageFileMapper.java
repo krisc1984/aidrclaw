@@ -10,6 +10,7 @@ import java.util.List;
 public interface StorageFileMapper {
     int insert(StorageFile file);
     StorageFile selectById(@Param("id") Long id);
+    StorageFile selectByHash(@Param("fileHash") String fileHash);
     List<StorageFile> selectByBusinessId(@Param("businessType") String businessType, @Param("businessId") String businessId);
     int delete(@Param("id") Long id);
 }

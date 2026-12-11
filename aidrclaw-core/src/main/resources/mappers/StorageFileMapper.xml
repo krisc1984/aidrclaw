@@ -22,13 +22,19 @@
         <result column="accessed_at" property="accessedAt"/>
     </resultMap>
 
-    <insert id="insert" parameterType="com.aidrclaw.core.entity.StorageFile">
+    <!-- useGeneratedKeys：插件保存文件后要拿到 fileId 返回给上层，不回填就是 null -->
+    <insert id="insert" parameterType="com.aidrclaw.core.entity.StorageFile"
+            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO storage_file (file_path, file_size, file_hash, mime_type, business_type, business_id, created_at, storage_backend, bucket_name, encrypted, encryption_key_id, encrypted_iv)
         VALUES (#{filePath}, #{fileSize}, #{fileHash}, #{mimeType}, #{businessType}, #{businessId}, #{createdAt}, #{storageBackend}, #{bucketName}, #{encrypted}, #{encryptionKeyId}, #{encryptedIv})
     </insert>
 
     <select id="selectById" resultMap="StorageFileResult">
         SELECT * FROM storage_file WHERE id = #{id}
+    </select>
+
+    <select id="selectByHash" resultMap="StorageFileResult">
+        SELECT * FROM storage_file WHERE file_hash = #{fileHash} ORDER BY id DESC LIMIT 1
     </select>
 
     <select id="selectByBusinessId" resultMap="StorageFileResult">

@@ -121,7 +121,7 @@ public class LocalStoragePlugin implements Plugin {
             if (fileId != null) {
                 entity = storageFileMapper.selectById(fileId);
             } else if (fileHash != null) {
-                entity = storageFileMapper.selectById(fileId);
+                entity = storageFileMapper.selectByHash(fileHash);
             } else {
                 return PluginResult.error("需要 fileId 或 fileHash 参数");
             }
