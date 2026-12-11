@@ -89,10 +89,16 @@ public class SessionController {
             throw new IllegalArgumentException("缺少 processId 参数");
         }
 
-        PluginResult result = pluginManager.executePlugin(FLOW_PLUGIN_ID, Map.of(
-                "action", "start",
-                "sessionId", session.getSessionId(),
-                "processId", processId));
+        Map<String, Object> pluginInput = new LinkedHashMap<>();
+        pluginInput.put("action", "start");
+        pluginInput.put("sessionId", session.getSessionId());
+        pluginInput.put("processId", processId);
+        Map<String, Object> inputs = readInputs(body);
+        if (!inputs.isEmpty()) {
+            pluginInput.put("inputs", inputs);
+        }
+
+        PluginResult result = pluginManager.executePlugin(FLOW_PLUGIN_ID, pluginInput);
         if (!result.isSuccess()) {
             throw new IllegalArgumentException(result.getErrorMessage());
         }
@@ -119,13 +125,23 @@ public class SessionController {
     }
 
     /**
-     * 推进一个节点
+     * 推进一个节点。
+     *
+     * <p>body 可选，形如 {@code {"inputs": {"image1FileId": 12, "image2FileId": 13}}}，
+     * 用于人工环节（如上传人脸照）后再让 AI 节点执行。</p>
      */
     @PostMapping("/{sessionId}/advance")
-    public ApiResponse<Map<String, Object>> advance(@PathVariable String sessionId) {
-        PluginResult result = pluginManager.executePlugin(FLOW_PLUGIN_ID, Map.of(
-                "action", "advance",
-                "sessionId", sessionId));
+    public ApiResponse<Map<String, Object>> advance(@PathVariable String sessionId,
+                                                    @RequestBody(required = false) Map<String, Object> body) {
+        Map<String, Object> pluginInput = new LinkedHashMap<>();
+        pluginInput.put("action", "advance");
+        pluginInput.put("sessionId", sessionId);
+        Map<String, Object> inputs = readInputs(body);
+        if (!inputs.isEmpty()) {
+            pluginInput.put("inputs", inputs);
+        }
+
+        PluginResult result = pluginManager.executePlugin(FLOW_PLUGIN_ID, pluginInput);
         if (!result.isSuccess()) {
             throw new IllegalArgumentException(result.getErrorMessage());
         }
@@ -151,46 +167,80 @@ public class SessionController {
     @PostMapping("/{sessionId}/recording")
     public ApiResponse<Map<String, Object>> uploadRecording(@PathVariable String sessionId,
                                                             @RequestParam("file") MultipartFile file) {
-        FlowSession session = flowSessionService.findBySessionId(sessionId)
-                .orElseThrow(() -> new IllegalArgumentException("会话不存在：" + sessionId));
+        FlowSession session = requireSession(sessionId);
+        Map<String, Object> saved = saveToStorage(session.getSessionId(), file, "recording");
 
+        flowSessionService.attachRecording(session.getSessionId(),
+                (Long) saved.get("fileId"), (String) saved.get("filePath"),
+                (Long) saved.get("fileSize"), (String) saved.get("mimeType"));
+        log.info("会话 {} 录制文件已保存：{}（{} bytes）",
+                sessionId, saved.get("fileHash"), saved.get("fileSize"));
+
+        Map<String, Object> data = new LinkedHashMap<>(saved);
+        data.remove("filePath");
+        data.remove("mimeType");
+        data.put("sessionId", sessionId);
+        data.put("playUrl", "/api/sessions/" + sessionId + "/recording");
+        return ApiResponse.ok(data);
+    }
+
+    /**
+     * 上传会话附件（身份证照、自拍、音频等）。
+     *
+     * <p>与录制文件分开：不写 recording_* 字段，只返回 fileId，
+     * 由调用方以 {@code {"image1FileId": ...}} 的形式在 start/advance 时传给节点。</p>
+     */
+    @PostMapping("/{sessionId}/assets")
+    public ApiResponse<Map<String, Object>> uploadAsset(@PathVariable String sessionId,
+                                                        @RequestParam("file") MultipartFile file,
+                                                        @RequestParam(value = "type", required = false) String type) {
+        FlowSession session = requireSession(sessionId);
+        String businessType = type == null || type.isBlank() ? "asset" : type;
+        Map<String, Object> saved = saveToStorage(session.getSessionId(), file, businessType);
+
+        Map<String, Object> data = new LinkedHashMap<>(saved);
+        data.remove("filePath");
+        data.put("sessionId", sessionId);
+        data.put("type", businessType);
+        return ApiResponse.ok(data);
+    }
+
+    private FlowSession requireSession(String sessionId) {
+        return flowSessionService.findBySessionId(sessionId)
+                .orElseThrow(() -> new IllegalArgumentException("会话不存在：" + sessionId));
+    }
+
+    /**
+     * 把上传文件交给存储插件落盘，返回 fileId / filePath / fileSize / fileHash / mimeType。
+     */
+    private Map<String, Object> saveToStorage(String sessionId, MultipartFile file, String businessType) {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("上传文件为空");
         }
-
+        String mime = file.getContentType() != null
+                ? file.getContentType() : "application/octet-stream";
         try (InputStream in = file.getInputStream()) {
-            String mime = file.getContentType() != null
-                    ? file.getContentType() : "application/octet-stream";
             PluginResult result = pluginManager.executePlugin(STORAGE_PLUGIN_ID, Map.of(
                     "action", "save",
                     "data", in,
-                    "businessType", "recording",
-                    "businessId", session.getSessionId(),
+                    "businessType", businessType,
+                    "businessId", sessionId,
                     "mimeType", mime));
             if (!result.isSuccess()) {
-                throw new IllegalStateException("保存录制文件失败：" + result.getErrorMessage());
+                throw new IllegalStateException("保存文件失败：" + result.getErrorMessage());
             }
-
-            Long fileId = result.getData("fileId", Long.class);
-            String filePath = result.getData("filePath", String.class);
-            Long fileSize = result.getData("fileSize", Long.class);
-            String fileHash = result.getData("fileHash", String.class);
-
-            flowSessionService.attachRecording(session.getSessionId(), fileId, filePath, fileSize, mime);
-            log.info("会话 {} 录制文件已保存：{}（{} bytes）", sessionId, fileHash, fileSize);
-
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("sessionId", sessionId);
-            data.put("fileId", fileId);
-            data.put("fileSize", fileSize);
-            data.put("fileHash", fileHash);
-            data.put("playUrl", "/api/sessions/" + sessionId + "/recording");
-            return ApiResponse.ok(data);
+            Map<String, Object> saved = new LinkedHashMap<>();
+            saved.put("fileId", result.getData("fileId", Long.class));
+            saved.put("filePath", result.getData("filePath", String.class));
+            saved.put("fileSize", result.getData("fileSize", Long.class));
+            saved.put("fileHash", result.getData("fileHash", String.class));
+            saved.put("mimeType", mime);
+            return saved;
         } catch (IllegalArgumentException | IllegalStateException e) {
             throw e;
         } catch (Exception e) {
-            log.error("上传录制文件失败：sessionId={}", sessionId, e);
-            throw new IllegalStateException("上传录制文件失败：" + e.getMessage(), e);
+            log.error("上传文件失败：sessionId={}, type={}", sessionId, businessType, e);
+            throw new IllegalStateException("上传文件失败：" + e.getMessage(), e);
         }
     }
 
@@ -309,6 +359,15 @@ public class SessionController {
             return Duration.between(session.getStartTime(), session.getEndTime()).getSeconds();
         }
         return Duration.between(session.getStartTime(), java.time.LocalDateTime.now()).getSeconds();
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> readInputs(Map<String, Object> body) {
+        if (body == null) {
+            return Map.of();
+        }
+        Object raw = body.get("inputs");
+        return raw instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
     }
 
     private String asString(Object value) {

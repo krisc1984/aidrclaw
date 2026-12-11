@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
@@ -21,10 +22,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -243,6 +248,66 @@ class SessionControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.qualityState").value("FAILED"))
                 .andExpect(jsonPath("$.data.passed").value(false));
+    }
+
+    @Test
+    @DisplayName("POST /api/sessions/{id}/assets 只返回 fileId，不改录制字段")
+    void testUploadAsset() throws Exception {
+        when(pluginManager.executePlugin(eq("local-storage"), any())).thenReturn(
+                PluginResult.success(Map.of(
+                        "fileId", 77L,
+                        "filePath", "/tmp/asset/id-card.jpg",
+                        "fileHash", "deadbeef",
+                        "fileSize", 512L)));
+
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "id-card.jpg", "image/jpeg", new byte[]{9, 9});
+
+        mockMvc.perform(multipart("/api/sessions/session-001/assets").file(file)
+                        .param("type", "id-card"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fileId").value(77))
+                .andExpect(jsonPath("$.data.type").value("id-card"))
+                .andExpect(jsonPath("$.data.playUrl").doesNotExist());
+
+        verify(flowSessionService, never()).attachRecording(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("start / advance 会把 inputs 透传给流程插件")
+    @SuppressWarnings("unchecked")
+    void testInputsPassedToFlowPlugin() throws Exception {
+        when(pluginManager.executePlugin(eq("flow-engine"), argThat(input -> input != null
+                && "advance".equals(input.get("action")))))
+                .thenReturn(PluginResult.success(Map.of(
+                        "sessionId", "session-001",
+                        "currentNodeId", "risk-assessment",
+                        "processState", "RUNNING",
+                        "success", true)));
+
+        mockMvc.perform(post("/api/sessions/session-001/start")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"processId\":\"fund-product-recording\"," +
+                                "\"inputs\":{\"image1FileId\":2,\"image2FileId\":3}}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/sessions/session-001/advance")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"inputs\":{\"audioFileId\":9}}"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<Map<String, Object>> captor =
+                (ArgumentCaptor<Map<String, Object>>) (ArgumentCaptor<?>) ArgumentCaptor.forClass(Map.class);
+        verify(pluginManager, times(2)).executePlugin(eq("flow-engine"), captor.capture());
+        List<Map<String, Object>> calls = captor.getAllValues();
+
+        assertThat(calls.get(0)).containsEntry("action", "start");
+        Map<String, Object> startInputs = (Map<String, Object>) calls.get(0).get("inputs");
+        assertThat(startInputs)
+                .containsEntry("image1FileId", 2)
+                .containsEntry("image2FileId", 3);
+        Map<String, Object> advanceInputs = (Map<String, Object>) calls.get(1).get("inputs");
+        assertThat(advanceInputs).containsEntry("audioFileId", 9);
     }
 
     @Test

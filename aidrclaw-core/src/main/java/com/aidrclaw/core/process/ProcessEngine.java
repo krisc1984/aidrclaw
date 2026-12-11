@@ -144,9 +144,9 @@ public class ProcessEngine {
             ProcessNode nextNode = instance.getNextNode(nextNodeId);
             if (nextNode != null) {
                 // 结束节点必须真正执行，否则流程实例永远停在 RUNNING/PAUSED
+                // （executeEndNode 内部已标记节点完成，这里不再重复标记，否则 history 会出现两次）
                 if (nextNode.getNodeType() == NodeType.END_NODE) {
                     nodeExecutor.executeNode(nextNode, instance);
-                    instance.markNodeCompleted(nextNode.getNodeId());
                     return result;
                 }
                 // 自动节点继续递归推进；MANUAL_NODE 留给人工触发下一次 advance

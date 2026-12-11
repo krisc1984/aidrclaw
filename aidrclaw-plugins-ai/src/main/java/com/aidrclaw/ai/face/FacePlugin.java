@@ -93,7 +93,7 @@ public class FacePlugin implements Plugin {
                 resultData.put("match", match);
                 resultData.put("threshold", threshold);
 
-                log.info("人脸比对完成：相似度={:.4f}, 匹配={}", similarity, match);
+                log.info("人脸比对完成：相似度={}, 匹配={}", similarity, match);
                 return PluginResult.success(resultData);
             } else {
                 return PluginResult.error("人脸服务返回错误状态：" + response.getStatusCode());
