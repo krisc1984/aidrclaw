@@ -290,15 +290,59 @@ GET  /api/sessions → 能读回刚写入的会话（V3 字段生效）
 Vite :3000/api/*   → 代理到 :8080 返回同一份 JSON，前端构建通过（409.82 kB / gzip 134.64 kB）
 ```
 
-### 9.2 刻意没做的部分（避免假装完成）
+### 9.2 当时刻意没做、本章已补的部分
 
-- **插件启停不持久化**：`PluginStateService` 只存内存，接口返回 `persistent: false`；真正落库要写 `plugin_instance` 表。
+- ~~插件启停不持久化~~ → 第十章已落库到 `plugin_instance`。
+- ~~会话全链路未闭环~~ → 第十章已打通 start / status / advance 到 `COMPLETED`。
+
+### 9.3 仍刻意没做的部分（避免假装完成）
+
 - **流程设计器只读**：画布可以从真实流程定义加载并继续编辑，但没有「保存回 YAML」，节点类型也只映射了 AI/CONDITION/HUMAN 三类。
 - **录制回放未接**：`flow_session` 没有视频地址字段，录制记录页已去掉回放按钮，等存储链路打通后再加。
 - **质检结果仍无表**：`quality_score` / `quality_passed` 字段已就位，但质检 Agent 还没把结果写进去。
 
-### 9.3 下一轮建议顺序
+---
 
-1. 会话全链路：`POST /api/sessions` → 调 flow-engine 的 `start` → 前端双录页轮询 `status`，把"一条双录跑通"闭环。
-2. 质检落库：QualityInspectionAgent 产出写回 `flow_session.quality_*`，管理后台质检页接真。
-3. 插件启停落库 + `plugin_instance` 表读写，让插件市场开关具备持久语义。
+## 十、执行进展：P1 第二刀（2026-12-11）
+
+### 10.1 本轮交付
+
+| 项 | 结果 |
+|---|---|
+| 插件启停持久化 | `PluginStateService` 改写为读写 `plugin_instance`（ACTIVE / DISABLED），启动时 `PluginLoaderRunner` 登记插件并**保留人工停用状态**；接口返回 `persistent: true` |
+| 会话闭环 | 新增 `POST /api/sessions/{id}/start`、`GET .../flow`、`POST .../advance`，串起 flow-engine 的 start/status/advance |
+| 会话状态回写 | 流程走到 END_NODE 时 `flow_session` 置 `COMPLETED`，`result` 区分 `PASS` / `MANUAL_PASS`（有节点失败但人工复核兜住），并写入 `end_time` |
+| 客户端双录页 | 接入真实接口：显示会话状态与「当前环节」，可「启动流程」「下一环节」，节点失败时提示原因 |
+| 测试 | core 新增 `ProcessEngineTest` 3 例，全量 **101 用例全绿** |
+
+### 10.2 又挖出 4 个真实缺陷（都是这轮实测撞出来的）
+
+| # | 缺陷 | 后果 | 处理 |
+|---|---|---|---|
+| 1 | `NodeExecutor.executeAiNode` 往 `PluginContext.getConfig()` 里 `put`（不可变视图） | 会话数据非空时抛 `UnsupportedOperationException` | 改为构造注入；同时**不再对共享插件调 init/destroy**，避免把 MinIO 客户端等资源销毁 |
+| 2 | `TransitionManager` 把 `result` 绑定成 `result.getData()`，而流程 YAML 写的是 `result.success == true` | 所有基于 `result.success` 的条件恒为假，分支失效 | 绑定改为含 `success`/`statusCode`/`errorMessage` 的合并 Map |
+| 3 | 没人调 `incrementRetryCount`，`retryCount` 恒为 0 | 条件 `retryCount < maxRetries` 永远真 → **节点原地死循环** | 自跳转时累加重试次数；新增 `MAX_AUTO_STEPS=20` 防止递归打爆栈 |
+| 4 | 到达 END_NODE 时不执行结束节点 | 流程实例永远停在 RUNNING/PAUSED，会话无法结束 | 显式执行 END_NODE 并标记完成 |
+
+另外两处配置与代码不一致，也一并修了：
+
+- 两个流程 YAML 里写 `plugin: face-plugin`，实际插件 ID 是 `face` → 全部改掉。
+- 基金流程的 `risk-assessment` 引用了不存在的 `risk-eval-plugin` → 改为 `MANUAL_NODE`（坐席录入测评结果），并在 YAML 里注明原因。
+
+### 10.3 实测（真实 PostgreSQL + fat jar）
+
+```text
+PATCH /api/plugins/tts/enabled {enabled:false} → {"enabled":false,"persistent":true}
+重启应用 → GET /api/plugins → tts=False        ← 停用状态跨重启保持
+POST /api/sessions → sessionId
+POST /api/sessions/{id}/start {processId} → currentNodeId=identity-verification
+POST /api/sessions/{id}/advance → identity-verification 失败 → manual-review
+POST /api/sessions/{id}/advance → manual-review → complete，processState=COMPLETED
+GET  /api/sessions/{id} → state=COMPLETED, result=MANUAL_PASS, endTime 已写入
+```
+
+### 10.4 下一轮
+
+1. **AI 节点入参缺失**：节点执行时没有把 action/媒体输入传给 ASR/Face 插件，目前 identity-verification 必然报「缺少 action 参数」——这是真实链路缺口，需要前端上传音视频后再补。
+2. 质检落库：QualityInspectionAgent 产出写回 `flow_session.quality_*`。
+3. 流程设计器「保存回 YAML」。
