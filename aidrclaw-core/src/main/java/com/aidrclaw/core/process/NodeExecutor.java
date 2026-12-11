@@ -106,9 +106,13 @@ public class NodeExecutor {
     /**
      * 组装插件入参：节点固定 params + 会话级媒体输入。
      *
-     * <p>会话输入里以 {@code FileId} 结尾的键（如 {@code image1FileId}）会被 storage 插件
-     * 读成 {@code byte[]}，并以去掉前缀后的名字（{@code image1}）注入，
-     * 正好对应 face / asr 插件的入参约定。</p>
+     * <p>会话输入支持两种媒体写法，最终都会变成 {@code byte[]}：
+     * <ul>
+     *     <li>简写 {@code image1FileId: 12} → 注入 {@code image1}（去掉 FileId 后缀）</li>
+     *     <li>显式 {@code audioData: {fileId: 12}} → 注入 {@code audioData}
+     *         （用于插件参数名与文件名不一致的情况，如 asr 要的是 audioData）</li>
+     * </ul>
+     * 其余键原样透传。</p>
      */
     private Map<String, Object> buildNodeInput(ProcessNode node, ProcessInstance instance) {
         Map<String, Object> input = new LinkedHashMap<>();
@@ -132,6 +136,11 @@ public class NodeExecutor {
                 byte[] data = loadFileBytes(toLong(value));
                 if (data != null) {
                     input.put(paramName, data);
+                }
+            } else if (value instanceof Map<?, ?> mapping && mapping.get("fileId") != null) {
+                byte[] data = loadFileBytes(toLong(mapping.get("fileId")));
+                if (data != null) {
+                    input.put(key, data);
                 }
             } else {
                 input.put(key, value);

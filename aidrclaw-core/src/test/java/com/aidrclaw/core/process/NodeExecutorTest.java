@@ -106,6 +106,36 @@ class NodeExecutorTest {
     }
 
     @Test
+    @DisplayName("显式映射 {paramName: {fileId: n}} 可注入与文件名不同的参数（如 audioData）")
+    void resolvesExplicitFileMapping() {
+        byte[] audioBytes = {9, 8, 7};
+        when(pluginManager.executePlugin(eq("local-storage"), any())).thenReturn(
+                PluginResult.success(Map.of("data", audioBytes)));
+
+        Plugin asrPlugin = mock(Plugin.class);
+        when(asrPlugin.execute(any())).thenReturn(PluginResult.success(Map.of("text", "已了解")));
+        when(pluginManager.getPlugin("asr")).thenReturn(Optional.of(asrPlugin));
+
+        ProcessInstance instance = newInstance();
+        instance.getContext().getSessionData().put(NodeExecutor.SESSION_INPUTS_KEY,
+                Map.of("audioData", Map.of("fileId", 21)));
+
+        ProcessNode node = new ProcessNode();
+        node.setNodeId("customer-response");
+        node.setNodeType(NodeType.AI_NODE);
+        node.setPlugin("asr");
+        node.setParams(new HashMap<>(Map.of("sampleRate", 16000)));
+
+        executor.executeNode(node, instance);
+
+        ArgumentCaptor<PluginContext> captor = ArgumentCaptor.forClass(PluginContext.class);
+        verify(asrPlugin).execute(captor.capture());
+        Map<String, Object> input = captor.getValue().getInput();
+        assertThat(input.get("audioData")).isEqualTo(audioBytes);
+        assertThat(input).containsEntry("sampleRate", 16000);
+    }
+
+    @Test
     @DisplayName("节点未配置 plugin 时直接报错，不会调用插件")
     void failsWhenPluginMissing() {
         ProcessNode node = new ProcessNode();
