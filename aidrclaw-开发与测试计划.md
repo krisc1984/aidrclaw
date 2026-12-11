@@ -402,3 +402,36 @@ DB  : flow_session 该行 recording_file_id=1 / recording_size=8192 /
 - 后端配合：列表返回 `qualityReason` / `violationCount`，详情返回解析后的 `qualityReport` 对象，前端不用二次解析 JSON 字符串。
 
 `admin-react` 构建通过（1685 modules，dist 416 KB / gzip 136 KB）。
+
+### 11.7 质检语义拆分（同轮完成）
+
+问题：原先只用 `quality_passed` 表达结果，没质检、质检不通过、根本没有质检条件（比如没走对话）三种情况全落到 `false`，通过率被污染。上一轮实测那条 `score=0 / passed=false / 未找到对话状态` 就是典型。
+
+做法：新增 `quality_state`（`PENDING` / `PASSED` / `FAILED` / `SKIPPED`），`quality_score` / `quality_passed` 只在 PASSED / FAILED 时有值。
+
+| 状态 | 含义 | 分数 |
+| --- | --- | --- |
+| `PENDING` | 还没质检（建会话时的默认值） | 空 |
+| `PASSED` | 质检通过 | 0–100 |
+| `FAILED` | 质检不通过（扣分或命中违规） | 0–100 |
+| `SKIPPED` | 不适用：缺对话/录制等前置条件 | 空 |
+
+配套改动：
+
+- `QualityReport` 加 `applicable`（默认 true）与 `setSkipped()`；`QualityInspectionAgent` 在"没有对话状态"时改走 `createSkippedReport`（分数、通过标记都为 null），不再伪造成 0 分不通过。
+- `QualityState.fromReport()` 收敛判定逻辑，REST 层与 `QualityInspectionTrigger` 共用，避免两处各写一套。
+- V5 迁移：加列 + `idx_flow_session_quality_state` 索引；回填历史（有分数的按 passed 填 PASSED/FAILED，`quality_report` 含"未找到对话状态"的修正为 SKIPPED 并清空伪分数）。
+- **顺手修掉 `QualityInspectionTrigger` 的 NPE**：`if (report.getPassed())` 在 SKIPPED（passed 为 null）时会拆箱炸掉；同时把它原先"TODO: 保存质检报告到数据库"真正接上 `saveQuality`，自动质检不再只是打日志。
+- 前端：新增 `lib/quality.ts` 与 `components/admin/QualityCell.tsx` 统一渲染；录制记录页质检筛选改成四态；质检复核页头部改为「通过 / 不通过 / 未质检 / 不适用 + 通过率（不含不适用）」。
+
+实测：
+
+```text
+Flyway: Migrating schema "public" to version "5 - add quality state"
+GET  /api/sessions → smoke-093111  qualityState=SKIPPED  score=空  （历史数据已被迁移修正）
+POST /api/sessions/state-104339/inspect
+  → {"qualityState":"SKIPPED","score":null,"passed":null,"reason":"未找到对话状态，无可质检内容"}
+DB   → quality_state=SKIPPED, quality_score=NULL, quality_passed=NULL, quality_report 仍保留完整 JSON
+```
+
+测试 106 → 111（core 新增 `QualityStateTest` 5 例：空报告、不适用、通过、不通过、`setSkipped` 清空分数；app 新增 SKIPPED / FAILED 两个接口分支）。
