@@ -51,7 +51,28 @@ nodes:
     timeout: 600
     transitions:
       - condition: "true"
+        next: customer-response
+
+  # 节点 3.5: 客户应答确认（语音）
+  # 说明：params.sampleRate 传给 asr 插件；音频由会话级 inputs 的 audioFileId 提供。
+  # 这里判定的是「语音识别质量」（success + confidence），话术正确性交给质检环节，
+  # 不在流程里硬编码关键词匹配。
+  - nodeId: customer-response
+    name: 客户应答确认
+    nodeType: AI_NODE
+    plugin: asr
+    params:
+      sampleRate: 16000
+    timeout: 300
+    maxRetries: 2
+    retryDelay: 1000
+    transitions:
+      - condition: "result.success == true && result.confidence >= 0.8"
         next: product-introduction
+      - condition: "result.success == false && retryCount < maxRetries"
+        next: customer-response
+      - condition: "result.success == false && retryCount >= maxRetries"
+        next: manual-review
 
   # 节点 4: 产品介绍
   - nodeId: product-introduction
