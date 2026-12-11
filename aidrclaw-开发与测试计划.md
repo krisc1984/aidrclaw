@@ -493,3 +493,100 @@ history: identity-verification → risk-assessment → risk-disclosure → produ
 1. 流程里没有 ASR 节点——`asr` 插件能拿到 `audioData` 了，但没有流程定义调用它（需要补"话术播报/客户应答"节点）。
 2. 质检复核结论落库。
 3. 前端流程设计器保存回 YAML。
+## 十三、执行进展：P1 第五刀（ASR 节点 + 复核落库，2026-12-11）
+
+两件事依次做：先补流程缺口，再把复核结论真正写进库。
+
+### 13.1 流程补 ASR 客户应答节点
+
+基金 / 理财两个流程在 `risk-disclosure` 之后插入 `customer-response`：
+
+```yaml
+- nodeId: customer-response
+  name: 客户应答
+  nodeType: AI_NODE
+  plugin: asr
+  params: { sampleRate: 16000 }
+  timeout: 300
+  maxRetries: 2
+  retryDelay: 1000
+  transitions:
+    - condition: "result.success == true && result.confidence >= 0.8"
+      next: product-introduction
+    - condition: "result.success == false && retryCount < maxRetries"
+      next: customer-response
+    - condition: "result.success == false && retryCount >= maxRetries"
+      next: manual-review
+```
+
+`ProcessDefinitionLoaderTest` 新增 3 例，锁住节点存在性、插件名、采样率与 face 节点的 `params.action`。
+
+### 13.2 挖出的坑：`audioFileId` 注入成了 `audio`
+
+第一轮实测 ASR 节点连挂 3 次（重试耗尽转人工复核）。根因是两套命名撞车：
+`NodeExecutor` 的约定是「键名去掉 `FileId` 后缀即参数名」，所以 `audioFileId` → `audio`；
+而 `AsrPlugin` 读的是 `getInput("audioData", byte[].class)`。参数名对不上，插件拿到 null。
+
+修法不加隐式魔法，而是把映射写成显式的：
+
+```json
+{ "inputs": { "image1FileId": 6, "image2FileId": 7, "audioData": { "fileId": 8 } } }
+```
+
+`NodeExecutor.buildNodeInput` 同时支持两种写法：`xxxFileId` 简写、`{参数名: {fileId: n}}` 显式映射。
+后者专门用于「插件参数名与文件名不一致」的场景，将来 TTS 之类同名冲突也不用再改引擎。`NodeExecutorTest` 补 1 例。
+
+### 13.3 实测（face stub 8001 + asr stub 8000 + 真实 PostgreSQL）
+
+```text
+POST /api/sessions {sessionId: asr-111253}
+POST /{id}/assets  id-card → 6 / selfie → 7 / audio → 8
+POST /{id}/start {processId: fund-product-recording,
+                  inputs: {image1FileId:6, image2FileId:7, audioData:{fileId:8}}}
+POST /{id}/advance → identity-verification → risk-assessment [RUNNING]  (similarity=0.93)
+POST /{id}/advance → risk-assessment → confirmation          [PAUSED]
+POST /{id}/advance → confirmation → complete                 [COMPLETED]
+GET  /{id} → state=COMPLETED result=PASS
+history: identity-verification → risk-assessment → risk-disclosure
+         → customer-response → product-introduction → confirmation → complete
+```
+
+`customer-response` 只出现一次（不再重试），终态 `PASS`，说明 ASR 节点拿到音频字节、置信度 0.92 过线、
+转场按 `confidence >= 0.8` 走到 `product-introduction`。
+
+顺带解释上一轮那个「`risk-assessment` 返回 success=false」的怪现象：`advance` 返回的 `nodeId` 是**上一次执行**的节点，
+`currentNodeId` 才是落点。当 ASR 失败时，流程会一路跑到 `manual-review` 才停，于是响应里看到
+`nodeId=risk-assessment, currentNodeId=manual-review, success=false`。不是 MANUAL_NODE 的语义问题。
+
+### 13.4 复核结论落库
+
+| 层 | 改动 |
+| --- | --- |
+| 迁移 | `V6__add_review_fields.sql`：`review_state`（默认 PENDING）、`review_comment`、`reviewer`、`reviewed_at` + 索引 |
+| 实体 | `ReviewState` 枚举（PENDING/APPROVED/REJECTED，`fromDecision` 兼容 approve/approved/pass、reject/rejected/refuse）；`FlowSession` 加 4 个字段 |
+| Mapper | resultMap / insert / update 补齐 4 列 |
+| Service | `FlowSessionService.saveReview`：只有质检状态是 PASSED/FAILED 才允许复核，PENDING/SKIPPED 直接 400，避免脏数据 |
+| 接口 | `POST /api/sessions/{id}/review`，body `{decision, comment, reviewer}`，返回复核状态与时间；`toView` 输出 reviewState/reviewComment/reviewer/reviewedAt |
+| 前端 | `QualityReview` 去掉本地 `decisions` state，改调接口；列表新增复核徽标 + 复核人；详情弹窗回显已有复核结论与时间；头部统计加「已复核 N」 |
+
+### 13.5 实测
+
+```text
+POST /review {decision: approve, comment: 录像完整，话术合规, reviewer: 李四}
+  → 200 {"reviewState":"APPROVED","reviewedAt":"2026-12-11T11:19:04.536"}
+POST /review {decision: reject, comment: 风险揭示语速过快, reviewer: 王五}
+  → 200 {"reviewState":"REJECTED"}                 # 允许改判，覆盖旧结论
+POST /review  (SKIPPED 会话) → 400 该会话质检状态为 SKIPPED，没有可复核的质检结论
+POST /review  (PENDING 会话) → 400 该会话质检状态为 PENDING
+POST /review  {decision: maybe} → 400 非法 decision
+SELECT … → quality_state=PASSED quality_score=88 review_state=REJECTED reviewer/comment/时间均已落库
+```
+
+测试：全 reactor 118 例全绿（core 68 / storage 2 / capture-web 12 / ai 10 / flow 5 / app 21），
+`SessionControllerTest` 新增 3 例（复核成功、SKIPPED 拒绝、缺 decision 拒绝）。
+
+### 13.6 仍未做
+
+1. 前端流程设计器保存回 YAML（`FlowDesigner` 目前只读）。
+2. 质检报告里的「对话状态」来源——ASR 识别的文本还没有写进质检用的会话记录，所以 `inspect` 仍大概率落到 `SKIPPED`。
+   要让自动质检真正生效，得把 `customer-response` 节点的识别文本按节点顺序存进会话上下文，质检 Agent 从那里读。
