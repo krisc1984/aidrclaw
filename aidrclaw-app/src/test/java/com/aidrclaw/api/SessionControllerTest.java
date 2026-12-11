@@ -4,10 +4,14 @@ import com.aidrclaw.core.entity.FlowSession;
 import com.aidrclaw.core.plugin.PluginManager;
 import com.aidrclaw.core.service.FlowSessionService;
 import com.aidrclaw.plugin.PluginResult;
+import com.aidrclaw.quality.agent.QualityInspectionAgent;
+import com.aidrclaw.quality.model.QualityReport;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -22,6 +26,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -31,11 +36,13 @@ class SessionControllerTest {
     private MockMvc mockMvc;
     private FlowSessionService flowSessionService;
     private PluginManager pluginManager;
+    private QualityInspectionAgent qualityInspectionAgent;
 
     @BeforeEach
     void setUp() {
         flowSessionService = mock(FlowSessionService.class);
         pluginManager = mock(PluginManager.class);
+        qualityInspectionAgent = mock(QualityInspectionAgent.class);
 
         FlowSession session = new FlowSession();
         session.setSessionId("session-001");
@@ -78,7 +85,8 @@ class SessionControllerTest {
         });
 
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new SessionController(flowSessionService, pluginManager))
+                .standaloneSetup(new SessionController(flowSessionService, pluginManager,
+                        qualityInspectionAgent, new ObjectMapper()))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -150,5 +158,55 @@ class SessionControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.sessionId").value("generated-session"))
                 .andExpect(jsonPath("$.data.customerName").value("李四"));
+    }
+
+    @Test
+    @DisplayName("POST /api/sessions/{id}/recording 上传录制文件并把引用写回会话")
+    void testUploadRecording() throws Exception {
+        when(pluginManager.executePlugin(eq("local-storage"), any())).thenReturn(
+                PluginResult.success(Map.of(
+                        "fileId", 1001L,
+                        "filePath", "/tmp/recording/session-001.webm",
+                        "fileHash", "abc123",
+                        "fileSize", 2048L)));
+
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "session-001.webm", "video/webm", new byte[]{1, 2, 3});
+
+        mockMvc.perform(multipart("/api/sessions/session-001/recording").file(file))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fileId").value(1001))
+                .andExpect(jsonPath("$.data.fileHash").value("abc123"))
+                .andExpect(jsonPath("$.data.playUrl")
+                        .value("/api/sessions/session-001/recording"));
+
+        verify(flowSessionService).attachRecording("session-001", 1001L,
+                "/tmp/recording/session-001.webm", 2048L, "video/webm");
+    }
+
+    @Test
+    @DisplayName("POST /api/sessions/{id}/inspect 质检结果落库")
+    void testInspect() throws Exception {
+        QualityReport report = QualityReport.builder()
+                .sessionId("session-001")
+                .score(72)
+                .passed(true)
+                .build();
+        when(qualityInspectionAgent.inspect("session-001")).thenReturn(report);
+
+        mockMvc.perform(post("/api/sessions/session-001/inspect"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.score").value(72))
+                .andExpect(jsonPath("$.data.passed").value(true));
+
+        verify(flowSessionService).saveQuality(eq("session-001"), eq(72), eq(true), any());
+    }
+
+    @Test
+    @DisplayName("GET /api/sessions/{id}/recording 无录制文件时返回 400")
+    void testDownloadRecordingMissing() throws Exception {
+        mockMvc.perform(get("/api/sessions/session-001/recording"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
     }
 }

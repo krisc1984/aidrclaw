@@ -13,6 +13,11 @@ public class FlowSession {
     private String productCode;
     private Integer qualityScore;
     private Boolean qualityPassed;
+    private Long recordingFileId;
+    private String recordingPath;
+    private Long recordingSize;
+    private String recordingMime;
+    private String qualityReport;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -97,6 +102,46 @@ public class FlowSession {
 
     public void setQualityPassed(Boolean qualityPassed) {
         this.qualityPassed = qualityPassed;
+    }
+
+    public Long getRecordingFileId() {
+        return recordingFileId;
+    }
+
+    public void setRecordingFileId(Long recordingFileId) {
+        this.recordingFileId = recordingFileId;
+    }
+
+    public String getRecordingPath() {
+        return recordingPath;
+    }
+
+    public void setRecordingPath(String recordingPath) {
+        this.recordingPath = recordingPath;
+    }
+
+    public Long getRecordingSize() {
+        return recordingSize;
+    }
+
+    public void setRecordingSize(Long recordingSize) {
+        this.recordingSize = recordingSize;
+    }
+
+    public String getRecordingMime() {
+        return recordingMime;
+    }
+
+    public void setRecordingMime(String recordingMime) {
+        this.recordingMime = recordingMime;
+    }
+
+    public String getQualityReport() {
+        return qualityReport;
+    }
+
+    public void setQualityReport(String qualityReport) {
+        this.qualityReport = qualityReport;
     }
 
     public LocalDateTime getCreatedAt() {

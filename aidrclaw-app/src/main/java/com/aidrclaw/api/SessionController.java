@@ -4,13 +4,26 @@ import com.aidrclaw.core.entity.FlowSession;
 import com.aidrclaw.core.plugin.PluginManager;
 import com.aidrclaw.core.service.FlowSessionService;
 import com.aidrclaw.plugin.PluginResult;
+import com.aidrclaw.quality.agent.QualityInspectionAgent;
+import com.aidrclaw.quality.model.QualityReport;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.File;
+import java.io.InputStream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -20,19 +33,29 @@ import java.util.Map;
 /**
  * 双录会话接口：管理后台「录制记录」与客户端双录页的数据来源
  */
+@Slf4j
 @RestController
 @RequestMapping("/api/sessions")
 public class SessionController {
 
     /** 流程引擎插件 ID，与 aidrclaw-plugins-flow 的 FlowPlugin 保持一致 */
     private static final String FLOW_PLUGIN_ID = "flow-engine";
+    /** 保存录制文件用的存储插件 ID */
+    private static final String STORAGE_PLUGIN_ID = "local-storage";
 
     private final FlowSessionService flowSessionService;
     private final PluginManager pluginManager;
+    private final QualityInspectionAgent qualityInspectionAgent;
+    private final ObjectMapper objectMapper;
 
-    public SessionController(FlowSessionService flowSessionService, PluginManager pluginManager) {
+    public SessionController(FlowSessionService flowSessionService,
+                             PluginManager pluginManager,
+                             QualityInspectionAgent qualityInspectionAgent,
+                             ObjectMapper objectMapper) {
         this.flowSessionService = flowSessionService;
         this.pluginManager = pluginManager;
+        this.qualityInspectionAgent = qualityInspectionAgent;
+        this.objectMapper = objectMapper;
     }
 
     @GetMapping
@@ -121,6 +144,108 @@ public class SessionController {
         return ApiResponse.ok(toView(created));
     }
 
+    /**
+     * 上传录制文件：交给存储插件落盘，并把文件引用写回会话
+     */
+    @PostMapping("/{sessionId}/recording")
+    public ApiResponse<Map<String, Object>> uploadRecording(@PathVariable String sessionId,
+                                                            @RequestParam("file") MultipartFile file) {
+        FlowSession session = flowSessionService.findBySessionId(sessionId)
+                .orElseThrow(() -> new IllegalArgumentException("会话不存在：" + sessionId));
+
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("上传文件为空");
+        }
+
+        try (InputStream in = file.getInputStream()) {
+            String mime = file.getContentType() != null
+                    ? file.getContentType() : "application/octet-stream";
+            PluginResult result = pluginManager.executePlugin(STORAGE_PLUGIN_ID, Map.of(
+                    "action", "save",
+                    "data", in,
+                    "businessType", "recording",
+                    "businessId", session.getSessionId(),
+                    "mimeType", mime));
+            if (!result.isSuccess()) {
+                throw new IllegalStateException("保存录制文件失败：" + result.getErrorMessage());
+            }
+
+            Long fileId = result.getData("fileId", Long.class);
+            String filePath = result.getData("filePath", String.class);
+            Long fileSize = result.getData("fileSize", Long.class);
+            String fileHash = result.getData("fileHash", String.class);
+
+            flowSessionService.attachRecording(session.getSessionId(), fileId, filePath, fileSize, mime);
+            log.info("会话 {} 录制文件已保存：{}（{} bytes）", sessionId, fileHash, fileSize);
+
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("sessionId", sessionId);
+            data.put("fileId", fileId);
+            data.put("fileSize", fileSize);
+            data.put("fileHash", fileHash);
+            data.put("playUrl", "/api/sessions/" + sessionId + "/recording");
+            return ApiResponse.ok(data);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("上传录制文件失败：sessionId={}", sessionId, e);
+            throw new IllegalStateException("上传录制文件失败：" + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 回放/下载录制文件
+     */
+    @GetMapping("/{sessionId}/recording")
+    public ResponseEntity<Resource> downloadRecording(@PathVariable String sessionId) {
+        FlowSession session = flowSessionService.findBySessionId(sessionId)
+                .orElseThrow(() -> new IllegalArgumentException("会话不存在：" + sessionId));
+
+        if (session.getRecordingPath() == null) {
+            throw new IllegalArgumentException("该会话还没有录制文件");
+        }
+        File file = new File(session.getRecordingPath());
+        if (!file.exists()) {
+            throw new IllegalArgumentException("录制文件已不存在：" + session.getRecordingPath());
+        }
+
+        MediaType mediaType = session.getRecordingMime() != null
+                ? MediaType.parseMediaType(session.getRecordingMime())
+                : MediaType.APPLICATION_OCTET_STREAM;
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + file.getName() + "\"")
+                .contentLength(file.length())
+                .contentType(mediaType)
+                .body(new FileSystemResource(file));
+    }
+
+    /**
+     * 触发质检并把结果落库
+     */
+    @PostMapping("/{sessionId}/inspect")
+    public ApiResponse<Map<String, Object>> inspect(@PathVariable String sessionId) {
+        FlowSession session = flowSessionService.findBySessionId(sessionId)
+                .orElseThrow(() -> new IllegalArgumentException("会话不存在：" + sessionId));
+
+        QualityReport report = qualityInspectionAgent.inspect(session.getSessionId());
+        String reportJson = null;
+        try {
+            reportJson = objectMapper.writeValueAsString(report);
+        } catch (Exception e) {
+            log.warn("质检报告序列化失败：{}", e.getMessage());
+        }
+        flowSessionService.saveQuality(session.getSessionId(),
+                report.getScore(), report.getPassed(), reportJson);
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("sessionId", sessionId);
+        data.put("score", report.getScore());
+        data.put("passed", report.getPassed());
+        data.put("reason", report.getReason());
+        data.put("violations", report.getViolations());
+        return ApiResponse.ok(data);
+    }
+
     private Map<String, Object> toView(FlowSession session) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("sessionId", session.getSessionId());
@@ -130,6 +255,10 @@ public class SessionController {
         item.put("productCode", session.getProductCode());
         item.put("qualityScore", session.getQualityScore());
         item.put("qualityPassed", session.getQualityPassed());
+        item.put("hasRecording", session.getRecordingPath() != null);
+        item.put("recordingSize", session.getRecordingSize());
+        item.put("playUrl", session.getRecordingPath() != null
+                ? "/api/sessions/" + session.getSessionId() + "/recording" : null);
         item.put("startTime", session.getStartTime());
         item.put("endTime", session.getEndTime());
         item.put("durationSeconds", durationSeconds(session));

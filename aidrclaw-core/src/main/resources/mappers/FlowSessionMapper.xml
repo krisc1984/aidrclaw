@@ -13,6 +13,11 @@
         <result column="product_code" property="productCode"/>
         <result column="quality_score" property="qualityScore"/>
         <result column="quality_passed" property="qualityPassed"/>
+        <result column="recording_file_id" property="recordingFileId"/>
+        <result column="recording_path" property="recordingPath"/>
+        <result column="recording_size" property="recordingSize"/>
+        <result column="recording_mime" property="recordingMime"/>
+        <result column="quality_report" property="qualityReport"/>
         <result column="created_at" property="createdAt"/>
         <result column="updated_at" property="updatedAt"/>
     </resultMap>
@@ -20,9 +25,13 @@
     <insert id="insert" parameterType="com.aidrclaw.core.entity.FlowSession">
         INSERT INTO flow_session (session_id, state, start_time, end_time, result,
                                   customer_name, product_code, quality_score, quality_passed,
+                                  recording_file_id, recording_path, recording_size, recording_mime,
+                                  quality_report,
                                   created_at, updated_at)
         VALUES (#{sessionId}, #{state}, #{startTime}, #{endTime}, #{result},
                 #{customerName}, #{productCode}, #{qualityScore}, #{qualityPassed},
+                #{recordingFileId}, #{recordingPath}, #{recordingSize}, #{recordingMime},
+                #{qualityReport},
                 #{createdAt}, #{updatedAt})
     </insert>
 
@@ -35,6 +44,11 @@
             product_code = #{productCode},
             quality_score = #{qualityScore},
             quality_passed = #{qualityPassed},
+            recording_file_id = #{recordingFileId},
+            recording_path = #{recordingPath},
+            recording_size = #{recordingSize},
+            recording_mime = #{recordingMime},
+            quality_report = #{qualityReport},
             updated_at = #{updatedAt}
         WHERE session_id = #{sessionId}
     </update>

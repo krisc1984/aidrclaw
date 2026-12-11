@@ -73,4 +73,39 @@ public class FlowSessionService {
         flowSessionMapper.update(existing);
         return true;
     }
+
+    /**
+     * 记录录制文件信息（由上传接口调用）。
+     */
+    @Transactional
+    public boolean attachRecording(String sessionId, Long fileId, String path, Long size, String mime) {
+        FlowSession existing = flowSessionMapper.selectBySessionId(sessionId);
+        if (existing == null) {
+            return false;
+        }
+        existing.setRecordingFileId(fileId);
+        existing.setRecordingPath(path);
+        existing.setRecordingSize(size);
+        existing.setRecordingMime(mime);
+        existing.setUpdatedAt(LocalDateTime.now());
+        flowSessionMapper.update(existing);
+        return true;
+    }
+
+    /**
+     * 写入质检结果（由质检接口调用）。
+     */
+    @Transactional
+    public boolean saveQuality(String sessionId, Integer score, Boolean passed, String reportJson) {
+        FlowSession existing = flowSessionMapper.selectBySessionId(sessionId);
+        if (existing == null) {
+            return false;
+        }
+        existing.setQualityScore(score);
+        existing.setQualityPassed(passed);
+        existing.setQualityReport(reportJson);
+        existing.setUpdatedAt(LocalDateTime.now());
+        flowSessionMapper.update(existing);
+        return true;
+    }
 }
