@@ -391,5 +391,14 @@ DB  : flow_session 该行 recording_file_id=1 / recording_size=8192 /
 ### 11.5 仍未做
 
 1. AI 节点入参（见 10.4 第 1 条）——现在文件能存下来，但还没喂给 flow 节点的 ASR/Face 插件。
-2. 前端 `QualityReview.tsx` 接 `/inspect`；`RecordList.tsx` 恢复"回放"按钮（后端 `playUrl` 已就绪）。
-3. 流程设计器保存回 YAML。
+2. 流程设计器保存回 YAML。
+3. 质检复核结论落库（前端"通过/拒绝"目前只在页面会话内有效，后端无复核接口）。
+
+### 11.6 前端接真（同轮完成）
+
+- `RecordList`：新增"录制文件"列（大小）、"回放"弹窗（`<video src=playUrl>` 直接播）与"质检"按钮（`POST /inspect` 后刷新）；质检结果用绿色提示条回显分数与原因。
+- `QualityReview`：彻底去掉 MOCK，改为读 `/api/sessions`，分"已质检 / 待质检"，详情弹窗按需拉 `GET /api/sessions/{id}` 还原完整 `qualityReport`（含违规明细）；说明文字明确写出"复核结论暂未落库"。
+- `ui/dialog.tsx`：原先没有关闭能力（遮罩不可点），补 `onClose`，两处弹窗都能关了。
+- 后端配合：列表返回 `qualityReason` / `violationCount`，详情返回解析后的 `qualityReport` 对象，前端不用二次解析 JSON 字符串。
+
+`admin-react` 构建通过（1685 modules，dist 416 KB / gzip 136 KB）。
