@@ -124,9 +124,19 @@ public class TransitionManager {
      */
     private RuleScriptContext buildScriptContext(PluginResult result, ProcessInstance instance) {
         RuleScriptContext context = new RuleScriptContext();
-        
-        // 添加节点执行结果
-        context.setBinding("result", result != null ? result.getData() : null);
+
+        // 节点执行结果：把 success/statusCode/errorMessage 与业务数据合并，
+        // 这样流程定义里写的 result.success 才能取到值
+        java.util.Map<String, Object> resultBinding = new java.util.HashMap<>();
+        if (result != null) {
+            resultBinding.put("success", result.isSuccess());
+            resultBinding.put("statusCode", result.getStatusCode());
+            resultBinding.put("errorMessage", result.getErrorMessage());
+            if (result.getData() != null) {
+                resultBinding.putAll(result.getData());
+            }
+        }
+        context.setBinding("result", resultBinding);
         
         // 添加重试次数
         String currentNodeId = instance.getCurrentNodeId();

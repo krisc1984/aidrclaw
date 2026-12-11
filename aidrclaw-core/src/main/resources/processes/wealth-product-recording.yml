@@ -13,7 +13,7 @@ nodes:
   - nodeId: identity-verification
     name: 身份核验
     nodeType: AI_NODE
-    plugin: face-plugin
+    plugin: face
     timeout: 300
     maxRetries: 3
     retryDelay: 1000

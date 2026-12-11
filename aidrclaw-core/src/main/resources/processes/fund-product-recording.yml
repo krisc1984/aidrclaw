@@ -13,7 +13,7 @@ nodes:
   - nodeId: identity-verification
     name: 身份核验
     nodeType: AI_NODE
-    plugin: face-plugin
+    plugin: face
     timeout: 300
     maxRetries: 3
     retryDelay: 1000
@@ -26,15 +26,15 @@ nodes:
         next: manual-review
 
   # 节点 2: 风险承受能力评估（基金特有）
+  # 说明：risk-eval-plugin 尚未实现，暂由人工（坐席录入测评结果）承接
   - nodeId: risk-assessment
     name: 风险承受能力评估
-    nodeType: AI_NODE
-    plugin: risk-eval-plugin
+    nodeType: MANUAL_NODE
     timeout: 600
     maxRetries: 2
     retryDelay: 500
     transitions:
-      - condition: "result.riskLevel != null"
+      - condition: "result.success != false"
         next: risk-disclosure
       - condition: "result.success == false"
         next: manual-review

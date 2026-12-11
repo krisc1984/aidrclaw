@@ -37,7 +37,7 @@ class ProcessDefinitionLoaderTest {
         assertNotNull(firstNode);
         assertEquals("identity-verification", firstNode.getNodeId());
         assertEquals(NodeType.AI_NODE, firstNode.getNodeType());
-        assertEquals("face-plugin", firstNode.getPlugin());
+        assertEquals("face", firstNode.getPlugin());
         assertEquals(300, firstNode.getTimeout());
         assertEquals(3, firstNode.getMaxRetries());
     }
@@ -55,8 +55,9 @@ class ProcessDefinitionLoaderTest {
         // 验证包含风险承受能力评估节点
         ProcessNode riskAssessmentNode = definition.getNodeById("risk-assessment");
         assertNotNull(riskAssessmentNode);
-        assertEquals(NodeType.AI_NODE, riskAssessmentNode.getNodeType());
-        assertEquals("risk-eval-plugin", riskAssessmentNode.getPlugin());
+        // risk-eval-plugin 未实现，该节点由人工承接
+        assertEquals(NodeType.MANUAL_NODE, riskAssessmentNode.getNodeType());
+        assertNull(riskAssessmentNode.getPlugin());
     }
     
     @Test

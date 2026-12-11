@@ -23,6 +23,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ProcessEngine {
     
     private static final Logger logger = LoggerFactory.getLogger(ProcessEngine.class);
+
+    /** 单次调用允许自动推进的最大节点数，防止自跳转重试打爆栈 */
+    private static final int MAX_AUTO_STEPS = 20;
     
     private final ProcessDefinitionLoader definitionLoader;
     private final NodeExecutor nodeExecutor;
@@ -89,6 +92,21 @@ public class ProcessEngine {
      * @return 节点执行结果
      */
     public PluginResult executeNode(ProcessInstance instance) {
+        return executeNode(instance, 0);
+    }
+
+    /**
+     * 执行当前节点（内部递归实现）
+     *
+     * @param depth 已自动推进的节点数，用于避免自跳转重试导致无限递归
+     */
+    private PluginResult executeNode(ProcessInstance instance, int depth) {
+        if (depth > MAX_AUTO_STEPS) {
+            logger.warn("会话 {} 自动推进超过 {} 步，已暂停以人工介入",
+                    instance.getSessionId(), MAX_AUTO_STEPS);
+            return PluginResult.error("自动推进超过 " + MAX_AUTO_STEPS + " 步，已暂停");
+        }
+
         ProcessNode currentNode = instance.getCurrentNode();
         if (currentNode == null) {
             logger.warn("No current node for session {}", instance.getSessionId());
@@ -111,16 +129,31 @@ public class ProcessEngine {
         String nextNodeId = transitionManager.findNextNode(currentNode, result, instance);
         
         if (nextNodeId != null) {
+            // 自跳转视为重试：累加重试次数，否则 retryCount 恒为 0 会死循环
+            if (nextNodeId.equals(currentNode.getNodeId())) {
+                instance.incrementRetryCount(currentNode.getNodeId());
+                logger.warn("节点 {} 执行失败，第 {} 次重试",
+                        currentNode.getNodeId(), instance.getRetryCount(currentNode.getNodeId()));
+            } else {
+                instance.resetRetryCount(nextNodeId);
+            }
+
             // 跳转到下一节点
             transitionTo(instance, nextNodeId);
-            
-            // 如果下一节点不是 END_NODE，继续执行
+
             ProcessNode nextNode = instance.getNextNode(nextNodeId);
-            if (nextNode != null && nextNode.getNodeType() != NodeType.END_NODE) {
-                // 递归执行下一节点（如果是自动节点）
-                if (nextNode.getNodeType() == NodeType.AI_NODE || 
-                    nextNode.getNodeType() == NodeType.CONDITION_NODE) {
-                    return executeNode(instance);
+            if (nextNode != null) {
+                // 结束节点必须真正执行，否则流程实例永远停在 RUNNING/PAUSED
+                if (nextNode.getNodeType() == NodeType.END_NODE) {
+                    nodeExecutor.executeNode(nextNode, instance);
+                    instance.markNodeCompleted(nextNode.getNodeId());
+                    return result;
+                }
+                // 自动节点继续递归推进；MANUAL_NODE 留给人工触发下一次 advance
+                if (nextNode.getNodeType() == NodeType.AI_NODE
+                        || nextNode.getNodeType() == NodeType.CONDITION_NODE
+                        || nextNode.getNodeType() == NodeType.AGENT_NODE) {
+                    return executeNode(instance, depth + 1);
                 }
             }
         } else {

@@ -9,6 +9,8 @@ import com.aidrclaw.core.rule.RuleScriptContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Map;
+
 /**
  * 节点执行器
  * 
@@ -60,26 +62,24 @@ public class NodeExecutor {
         if (pluginId == null) {
             return PluginResult.error("AI_NODE must have a plugin configured");
         }
-        
-        // 构建插件上下文
-        PluginContext pluginContext = new PluginContext();
-        // 使用 config 传递会话数据
-        instance.getContext().getSessionData().forEach(pluginContext.getConfig()::put);
-        
-        // 执行插件
+
+        // PluginContext 的 config/input 为不可变视图，必须在构造时注入会话数据
+        PluginContext pluginContext = new PluginContext(
+                instance.getContext().getSessionData(), Map.of());
+
         try {
             Plugin plugin = pluginManager.getPlugin(pluginId).orElse(null);
             if (plugin == null) {
                 return PluginResult.error("Plugin not found: " + pluginId);
             }
-            
-            plugin.init(pluginContext);
+
+            // 插件由 PluginLoader 统一初始化和持有生命周期，
+            // 节点执行不再 init/destroy，否则会把共享实例（如 MinIO 客户端）销毁
             PluginResult result = plugin.execute(pluginContext);
-            plugin.destroy();
-            
+
             // 保存结果到上下文
             instance.getContext().setNodeResult(node.getNodeId(), result);
-            
+
             return result;
         } catch (Exception e) {
             logger.error("Failed to execute AI node {}: {}", node.getNodeId(), e.getMessage());
