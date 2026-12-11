@@ -346,3 +346,50 @@ GET  /api/sessions/{id} → state=COMPLETED, result=MANUAL_PASS, endTime 已写�
 1. **AI 节点入参缺失**：节点执行时没有把 action/媒体输入传给 ASR/Face 插件，目前 identity-verification 必然报「缺少 action 参数」——这是真实链路缺口，需要前端上传音视频后再补。
 2. 质检落库：QualityInspectionAgent 产出写回 `flow_session.quality_*`。
 3. 流程设计器「保存回 YAML」。
+
+## 十一、执行进展：P1 第三刀（录制上传 + 质检落库，2026-12-11）
+
+### 11.1 本轮交付
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /api/sessions/{id}/recording` | multipart 上传，交给 `local-storage` 插件落盘（SHA-256 去重），文件引用回写 `flow_session` |
+| `GET /api/sessions/{id}/recording` | 按会话回放/下载，`Content-Type` 取 `recording_mime`，`inline` 便于浏览器直接播 |
+| `POST /api/sessions/{id}/inspect` | 调用 `QualityInspectionAgent`，把分数、通过标记、完整报告 JSON 写入 `flow_session` |
+| `GET /api/sessions` / `{id}` | 新增 `hasRecording` / `recordingSize` / `playUrl` 三个视图字段 |
+
+数据层：V4 迁移给 `flow_session` 加 `recording_file_id` / `recording_path` / `recording_size` / `recording_mime` / `quality_report`，并建 `idx_flow_session_recording_file` 索引；`FlowSession` 实体与 `FlowSessionMapper.xml` 同步补齐。
+
+### 11.2 顺手修掉的 3 个缺陷
+
+1. **Jackson 版本错配（运行期必炸）**：父 pom 只把 `jackson-databind` 钉到 2.17.0，`jackson-core` 仍是 Boot 3.2.4 带的 2.15.4，`databind` 调用 `core` 2.16+ 才有的 `BufferRecycler.releaseToPool()` → 任何 `ObjectMapper.writeValueAsString` 抛 `NoSuchMethodError`。改为 import `jackson-bom` 统一全家版本。这个坑原先被"没人手动序列化 JSON"掩盖着。
+2. **`LocalStoragePlugin.loadFile` 的 hash 分支复制粘贴错误**：按 `fileHash` 查询时误调 `selectById(fileId)`，导致按哈希秒传永远读不到文件；新增 `StorageFileMapper.selectByHash` 修正。
+3. **`storage_file` 主键不回填**：insert 缺 `useGeneratedKeys`，保存后 `fileId` 恒为 null，无法建立会话与文件的关联。
+
+### 11.3 实测（真实 PostgreSQL + fat jar + 真实文件）
+
+```text
+POST /api/sessions {sessionId:smoke-093111} → state=IDLE
+POST /api/sessions/smoke-093111/recording (8192 字节 webm)
+  → fileId=1, size=8192, hash=708a0b06…bcf7
+GET  /api/sessions/smoke-093111/recording → 200, 8192 字节
+POST /api/sessions/smoke-093111/inspect → score=0, passed=false, reason=未找到对话状态
+GET  /api/sessions/smoke-093111
+  → hasRecording=true, recordingSize=8192, qualityScore=0,
+    playUrl=/api/sessions/smoke-093111/recording
+DB  : flow_session 该行 recording_file_id=1 / recording_size=8192 /
+      recording_mime=application/octet-stream / quality_score=0 /
+      quality_passed=false / quality_report={"score":0,...,"sessionId":"smoke-093111"}
+```
+
+测试从 101 → 104（新增上传、质检落库、无文件回放 400 三例）。
+
+### 11.4 已知语义问题
+
+`QualityInspectionAgent.inspect` 依赖 `DialogTreeManager` 的对话状态；没走对话环节的双录会直接判"未找到对话状态"→ score=0 / passed=false。对"AI 质检"这条语义是自洽的（没对话就无从质检），但会污染"纯人工双录"的通过率统计。下一轮需要区分"未质检"与"质检不通过"两个状态（建议加 `quality_state: PENDING/PASSED/FAILED/SKIPPED`），而不是用 `quality_passed=false` 一把兜住。
+
+### 11.5 仍未做
+
+1. AI 节点入参（见 10.4 第 1 条）——现在文件能存下来，但还没喂给 flow 节点的 ASR/Face 插件。
+2. 前端 `QualityReview.tsx` 接 `/inspect`；`RecordList.tsx` 恢复"回放"按钮（后端 `playUrl` 已就绪）。
+3. 流程设计器保存回 YAML。
