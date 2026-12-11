@@ -2,6 +2,7 @@ package com.aidrclaw.api;
 
 import com.aidrclaw.core.entity.FlowSession;
 import com.aidrclaw.core.entity.QualityState;
+import com.aidrclaw.core.entity.ReviewState;
 import com.aidrclaw.core.plugin.PluginManager;
 import com.aidrclaw.core.service.FlowSessionService;
 import com.aidrclaw.plugin.PluginResult;
@@ -205,6 +206,34 @@ public class SessionController {
         return ApiResponse.ok(data);
     }
 
+    /**
+     * 提交人工复核结论。
+     *
+     * <p>body 形如 {@code {"decision": "approve|reject", "comment": "…", "reviewer": "张三"}}，
+     * 只有质检状态为 PASSED / FAILED 的会话才允许复核。</p>
+     */
+    @PostMapping("/{sessionId}/review")
+    public ApiResponse<Map<String, Object>> review(@PathVariable String sessionId,
+                                                   @RequestBody(required = false) Map<String, Object> body) {
+        requireSession(sessionId);
+        ReviewState reviewState = ReviewState.fromDecision(body != null ? asString(body.get("decision")) : null);
+        String comment = body != null ? asString(body.get("comment")) : null;
+        String reviewer = body != null ? asString(body.get("reviewer")) : null;
+
+        FlowSession updated = flowSessionService.saveReview(sessionId, reviewState, comment, reviewer);
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("sessionId", sessionId);
+        data.put("qualityState", updated.getQualityState() != null
+                ? updated.getQualityState().name() : QualityState.PENDING.name());
+        data.put("qualityScore", updated.getQualityScore());
+        data.put("reviewState", updated.getReviewState().name());
+        data.put("reviewComment", updated.getReviewComment());
+        data.put("reviewer", updated.getReviewer());
+        data.put("reviewedAt", updated.getReviewedAt());
+        return ApiResponse.ok(data);
+    }
+
     private FlowSession requireSession(String sessionId) {
         return flowSessionService.findBySessionId(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("会话不存在：" + sessionId));
@@ -318,6 +347,11 @@ public class SessionController {
         item.put("qualityPassed", session.getQualityPassed());
         item.put("qualityState", session.getQualityState() != null
                 ? session.getQualityState().name() : QualityState.PENDING.name());
+        item.put("reviewState", session.getReviewState() != null
+                ? session.getReviewState().name() : ReviewState.PENDING.name());
+        item.put("reviewComment", session.getReviewComment());
+        item.put("reviewer", session.getReviewer());
+        item.put("reviewedAt", session.getReviewedAt());
         item.put("hasRecording", session.getRecordingPath() != null);
         item.put("recordingSize", session.getRecordingSize());
         item.put("playUrl", session.getRecordingPath() != null

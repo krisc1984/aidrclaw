@@ -20,6 +20,11 @@ public class FlowSession {
     private Long recordingSize;
     private String recordingMime;
     private String qualityReport;
+    /** 人工复核状态，见 {@link ReviewState}；数据库存枚举名 */
+    private ReviewState reviewState = ReviewState.PENDING;
+    private String reviewComment;
+    private String reviewer;
+    private LocalDateTime reviewedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -152,6 +157,38 @@ public class FlowSession {
 
     public void setQualityReport(String qualityReport) {
         this.qualityReport = qualityReport;
+    }
+
+    public ReviewState getReviewState() {
+        return reviewState;
+    }
+
+    public void setReviewState(ReviewState reviewState) {
+        this.reviewState = reviewState;
+    }
+
+    public String getReviewComment() {
+        return reviewComment;
+    }
+
+    public void setReviewComment(String reviewComment) {
+        this.reviewComment = reviewComment;
+    }
+
+    public String getReviewer() {
+        return reviewer;
+    }
+
+    public void setReviewer(String reviewer) {
+        this.reviewer = reviewer;
+    }
+
+    public LocalDateTime getReviewedAt() {
+        return reviewedAt;
+    }
+
+    public void setReviewedAt(LocalDateTime reviewedAt) {
+        this.reviewedAt = reviewedAt;
     }
 
     public LocalDateTime getCreatedAt() {

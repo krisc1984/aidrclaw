@@ -2,6 +2,7 @@ package com.aidrclaw.core.service;
 
 import com.aidrclaw.core.entity.FlowSession;
 import com.aidrclaw.core.entity.QualityState;
+import com.aidrclaw.core.entity.ReviewState;
 import com.aidrclaw.core.mapper.FlowSessionMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -91,6 +92,39 @@ public class FlowSessionService {
         existing.setUpdatedAt(LocalDateTime.now());
         flowSessionMapper.update(existing);
         return true;
+    }
+
+    /**
+     * 写入人工复核结论。
+     *
+     * <p>只有质检有明确结论（PASSED / FAILED）的会话才允许复核；PENDING 没质检、SKIPPED 不适用，
+     * 复核它们没有业务含义，直接抛错让接口返回 400，避免脏数据。</p>
+     */
+    @Transactional
+    public FlowSession saveReview(String sessionId, ReviewState reviewState,
+                                  String comment, String reviewer) {
+        FlowSession existing = flowSessionMapper.selectBySessionId(sessionId);
+        if (existing == null) {
+            throw new IllegalArgumentException("会话不存在：" + sessionId);
+        }
+        QualityState qualityState = existing.getQualityState();
+        if (qualityState != QualityState.PASSED && qualityState != QualityState.FAILED) {
+            throw new IllegalArgumentException("该会话质检状态为 "
+                    + (qualityState != null ? qualityState.name() : "PENDING")
+                    + "，没有可复核的质检结论");
+        }
+        if (reviewState == null || reviewState == ReviewState.PENDING) {
+            throw new IllegalArgumentException("复核结论必须是通过或驳回");
+        }
+
+        existing.setReviewState(reviewState);
+        existing.setReviewComment(comment);
+        existing.setReviewer(reviewer);
+        existing.setReviewedAt(LocalDateTime.now());
+        existing.setUpdatedAt(LocalDateTime.now());
+        flowSessionMapper.update(existing);
+        log.info("会话 {} 复核结论：{}（复核人：{}）", sessionId, reviewState, reviewer);
+        return existing;
     }
 
     /**

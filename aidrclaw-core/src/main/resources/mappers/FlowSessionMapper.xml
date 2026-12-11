@@ -19,6 +19,10 @@
         <result column="recording_size" property="recordingSize"/>
         <result column="recording_mime" property="recordingMime"/>
         <result column="quality_report" property="qualityReport"/>
+        <result column="review_state" property="reviewState"/>
+        <result column="review_comment" property="reviewComment"/>
+        <result column="reviewer" property="reviewer"/>
+        <result column="reviewed_at" property="reviewedAt"/>
         <result column="created_at" property="createdAt"/>
         <result column="updated_at" property="updatedAt"/>
     </resultMap>
@@ -29,12 +33,14 @@
                                   quality_state,
                                   recording_file_id, recording_path, recording_size, recording_mime,
                                   quality_report,
+                                  review_state, review_comment, reviewer, reviewed_at,
                                   created_at, updated_at)
         VALUES (#{sessionId}, #{state}, #{startTime}, #{endTime}, #{result},
                 #{customerName}, #{productCode}, #{qualityScore}, #{qualityPassed},
                 #{qualityState},
                 #{recordingFileId}, #{recordingPath}, #{recordingSize}, #{recordingMime},
                 #{qualityReport},
+                #{reviewState}, #{reviewComment}, #{reviewer}, #{reviewedAt},
                 #{createdAt}, #{updatedAt})
     </insert>
 
@@ -53,6 +59,10 @@
             recording_size = #{recordingSize},
             recording_mime = #{recordingMime},
             quality_report = #{qualityReport},
+            review_state = #{reviewState},
+            review_comment = #{reviewComment},
+            reviewer = #{reviewer},
+            reviewed_at = #{reviewedAt},
             updated_at = #{updatedAt}
         WHERE session_id = #{sessionId}
     </update>

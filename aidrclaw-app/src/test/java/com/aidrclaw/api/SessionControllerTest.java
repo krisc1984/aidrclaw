@@ -2,6 +2,7 @@ package com.aidrclaw.api;
 
 import com.aidrclaw.core.entity.FlowSession;
 import com.aidrclaw.core.entity.QualityState;
+import com.aidrclaw.core.entity.ReviewState;
 import com.aidrclaw.core.plugin.PluginManager;
 import com.aidrclaw.core.service.FlowSessionService;
 import com.aidrclaw.plugin.PluginResult;
@@ -314,6 +315,59 @@ class SessionControllerTest {
     @DisplayName("GET /api/sessions/{id}/recording 无录制文件时返回 400")
     void testDownloadRecordingMissing() throws Exception {
         mockMvc.perform(get("/api/sessions/session-001/recording"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    @DisplayName("POST /api/sessions/{id}/review 落库复核结论并返回状态")
+    @SuppressWarnings("unchecked")
+    void testReviewApprove() throws Exception {
+        FlowSession reviewed = new FlowSession();
+        reviewed.setSessionId("session-001");
+        reviewed.setQualityState(QualityState.PASSED);
+        reviewed.setQualityScore(88);
+        reviewed.setReviewState(ReviewState.APPROVED);
+        reviewed.setReviewComment("录像完整，话术合规");
+        reviewed.setReviewer("李四");
+        reviewed.setReviewedAt(LocalDateTime.now());
+
+        when(flowSessionService.saveReview(eq("session-001"), eq(ReviewState.APPROVED),
+                eq("录像完整，话术合规"), eq("李四"))).thenReturn(reviewed);
+
+        mockMvc.perform(post("/api/sessions/session-001/review")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"approve\",\"comment\":\"录像完整，话术合规\"," +
+                                "\"reviewer\":\"李四\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewState").value("APPROVED"))
+                .andExpect(jsonPath("$.data.reviewer").value("李四"))
+                .andExpect(jsonPath("$.data.qualityState").value("PASSED"));
+    }
+
+    @Test
+    @DisplayName("POST /api/sessions/{id}/review 对不适用质检的会话返回 400")
+    void testReviewRejectsSkippedQuality() throws Exception {
+        FlowSession skipped = new FlowSession();
+        skipped.setSessionId("skipped-001");
+        skipped.setQualityState(QualityState.SKIPPED);
+        when(flowSessionService.findBySessionId("skipped-001")).thenReturn(Optional.of(skipped));
+        when(flowSessionService.saveReview(eq("skipped-001"), any(), any(), any()))
+                .thenThrow(new IllegalArgumentException("该会话质检状态为 SKIPPED，没有可复核的质检结论"));
+
+        mockMvc.perform(post("/api/sessions/skipped-001/review")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"approve\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    @DisplayName("POST /api/sessions/{id}/review 缺 decision 时返回 400")
+    void testReviewMissingDecision() throws Exception {
+        mockMvc.perform(post("/api/sessions/session-001/review")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
     }
