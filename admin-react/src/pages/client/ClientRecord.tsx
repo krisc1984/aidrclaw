@@ -27,6 +27,8 @@ export const ClientRecord = () => {
   const [nodeName, setNodeName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [idCardFile, setIdCardFile] = useState<File | null>(null);
+  const [selfieFile, setSelfieFile] = useState<File | null>(null);
 
   // 会话详情 + 可用流程定义
   useEffect(() => {
@@ -119,6 +121,48 @@ export const ClientRecord = () => {
     }
   };
 
+  /** 上传身份证照与自拍，作为身份核验节点（face 插件）的入参 */
+  const verifyIdentity = async () => {
+    if (!sessionId) {
+      return;
+    }
+    if (!idCardFile || !selfieFile) {
+      setNotice('请先选择身份证照和自拍照片');
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const idCard = await api.sessions.uploadAsset(sessionId, idCardFile, 'id-card', idCardFile.name);
+      const selfie = await api.sessions.uploadAsset(sessionId, selfieFile, 'selfie', selfieFile.name);
+
+      const inputs = { image1FileId: idCard.fileId, image2FileId: selfie.fileId };
+
+      // 流程没启动就先启动（start 只建实例，真正执行在 advance）
+      if (!flowStatus?.currentNodeId) {
+        const processId = pickProcessId();
+        if (!processId) {
+          setNotice('后端没有可用流程定义');
+          return;
+        }
+        await api.sessions.start(sessionId, processId, inputs);
+      }
+
+      const result = await api.sessions.advance(sessionId, inputs);
+      setFlowStatus(await api.sessions.flowStatus(sessionId));
+      setSession(await api.sessions.get(sessionId));
+      if (result.success === false) {
+        setNotice(`身份核验未通过：${result.errorMessage ?? '人脸比对失败'}`);
+      } else {
+        setNotice('身份核验通过，流程已进入下一环节');
+      }
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : '身份核验失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleStreamReady = (newStream: MediaStream) => {
     setStream(newStream);
   };
@@ -135,10 +179,22 @@ export const ClientRecord = () => {
     }
   };
 
-  const handleRecordingStop = (blob: Blob) => {
+  const handleRecordingStop = async (blob: Blob) => {
     setIsRecording(false);
-    console.log('Recording stopped, blob size:', blob.size);
-    // 实际应用中会上传到服务器
+    if (!sessionId) {
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const saved = await api.sessions.uploadRecording(sessionId, blob, `recording-${sessionId}.webm`);
+      setNotice(`录制已上传：${(saved.fileSize / 1024).toFixed(1)} KB（可回放）`);
+      setSession(await api.sessions.get(sessionId));
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : '上传录制文件失败');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -204,6 +260,39 @@ export const ClientRecord = () => {
               onRecordingStart={handleRecordingStart}
               onRecordingStop={handleRecordingStop}
             />
+
+            {/* 身份核验：上传两张照片交给 face 插件比对 */}
+            <div className="bg-white rounded-lg shadow p-4 space-y-3">
+              <h3 className="font-semibold">身份核验</h3>
+              <p className="text-sm text-gray-600">
+                上传身份证照片与本人自拍，后端会以
+                <code className="mx-1">image1FileId / image2FileId</code>
+                作为「身份核验」节点入参执行人脸比对。
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="text-sm">
+                  <span className="block mb-1 text-gray-700">身份证照片</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="block w-full text-sm"
+                    onChange={e => setIdCardFile(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+                <label className="text-sm">
+                  <span className="block mb-1 text-gray-700">本人自拍</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="block w-full text-sm"
+                    onChange={e => setSelfieFile(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+              </div>
+              <Button size="sm" onClick={() => void verifyIdentity()} disabled={busy}>
+                {busy ? '核验中…' : '上传并核验'}
+              </Button>
+            </div>
 
             {/* 录制说明 */}
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">

@@ -132,10 +132,10 @@ export const api = {
     get: (sessionId: string) => request<SessionInfo>(`/sessions/${encodeURIComponent(sessionId)}`),
     create: (payload: { customerName?: string; productCode?: string; sessionId?: string }) =>
       request<SessionInfo>('/sessions', { method: 'POST', body: JSON.stringify(payload) }),
-    start: (sessionId: string, processId: string) =>
+    start: (sessionId: string, processId: string, inputs?: Record<string, unknown>) =>
       request<{ sessionId: string; processId: string; currentNodeId: string; state: string }>(
         `/sessions/${encodeURIComponent(sessionId)}/start`,
-        { method: 'POST', body: JSON.stringify({ processId }) },
+        { method: 'POST', body: JSON.stringify({ processId, inputs }) },
       ),
     flowStatus: (sessionId: string) =>
       request<{
@@ -145,7 +145,7 @@ export const api = {
         currentNodeId?: string;
         history?: string[];
       }>(`/sessions/${encodeURIComponent(sessionId)}/flow`),
-    advance: (sessionId: string) =>
+    advance: (sessionId: string, inputs?: Record<string, unknown>) =>
       request<{
         sessionId: string;
         nodeId?: string;
@@ -153,7 +153,10 @@ export const api = {
         processState?: string;
         success?: boolean;
         errorMessage?: string;
-      }>(`/sessions/${encodeURIComponent(sessionId)}/advance`, { method: 'POST' }),
+      }>(`/sessions/${encodeURIComponent(sessionId)}/advance`, {
+        method: 'POST',
+        body: JSON.stringify({ inputs }),
+      }),
     inspect: (sessionId: string) =>
       request<{
         sessionId: string;
@@ -184,5 +187,26 @@ export const api = {
       return payload.data;
     },
     recordingUrl: (sessionId: string) => `/api/sessions/${encodeURIComponent(sessionId)}/recording`,
+    /** 上传会话附件（身份证照、自拍、音频），返回 fileId 供节点入参使用 */
+    uploadAsset: async (sessionId: string, file: Blob, type: string, filename?: string) => {
+      const form = new FormData();
+      form.append('file', file, filename ?? 'asset');
+      form.append('type', type);
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/assets`, {
+        method: 'POST',
+        body: form,
+      });
+      const payload = (await response.json()) as ApiEnvelope<{
+        sessionId: string;
+        fileId: number;
+        fileSize: number;
+        fileHash: string;
+        type: string;
+      }>;
+      if (!response.ok || payload.code !== 0) {
+        throw new ApiError(payload?.message ?? `上传失败（HTTP ${response.status}）`, response.status);
+      }
+      return payload.data;
+    },
   },
 };
