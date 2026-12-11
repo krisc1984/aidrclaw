@@ -196,13 +196,28 @@ public class FlowPlugin implements Plugin {
         if (instance == null) {
             return PluginResult.error(404, "会话没有运行中的流程实例：" + sessionId);
         }
+
+        String nodeIdBefore = instance.getCurrentNodeId();
         PluginResult nodeResult = processEngine.executeNode(instance);
+        String processState = instance.getState() != null ? instance.getState().name() : null;
+
+        // 流程走完时把结果写回会话，避免 flow_session 永远停在 INITIALIZING
+        if (instance.getState() == ProcessInstance.ProcessState.COMPLETED) {
+            boolean hasFailedNode = instance.getContext().getAllNodeResults().values().stream()
+                    .anyMatch(item -> !item.isSuccess());
+            // 有节点失败过还能走完，说明是人工复核兜住的，结果单独标记
+            flowSessionService.updateState(sessionId, "COMPLETED",
+                    hasFailedNode ? "MANUAL_PASS" : "PASS");
+        }
 
         Map<String, Object> data = new HashMap<>();
         data.put("sessionId", sessionId);
+        data.put("nodeId", nodeIdBefore);
         data.put("currentNodeId", instance.getCurrentNodeId());
-        data.put("nodeResult", nodeResult.getData());
+        data.put("processState", processState);
         data.put("success", nodeResult.isSuccess());
+        data.put("errorMessage", nodeResult.getErrorMessage());
+        data.put("nodeResult", nodeResult.getData());
         return PluginResult.success(data);
     }
 

@@ -1,7 +1,9 @@
 package com.aidrclaw.api;
 
 import com.aidrclaw.core.entity.FlowSession;
+import com.aidrclaw.core.plugin.PluginManager;
 import com.aidrclaw.core.service.FlowSessionService;
+import com.aidrclaw.plugin.PluginResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -11,10 +13,13 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -25,10 +30,12 @@ class SessionControllerTest {
 
     private MockMvc mockMvc;
     private FlowSessionService flowSessionService;
+    private PluginManager pluginManager;
 
     @BeforeEach
     void setUp() {
         flowSessionService = mock(FlowSessionService.class);
+        pluginManager = mock(PluginManager.class);
 
         FlowSession session = new FlowSession();
         session.setSessionId("session-001");
@@ -50,10 +57,69 @@ class SessionControllerTest {
             return request;
         });
 
+        when(pluginManager.executePlugin(eq("flow-engine"), any())).thenAnswer(invocation -> {
+            Map<String, Object> input = invocation.getArgument(1);
+            String action = String.valueOf(input.get("action"));
+            if ("start".equals(action)) {
+                return PluginResult.success(Map.of(
+                        "sessionId", input.get("sessionId"),
+                        "processId", input.get("processId"),
+                        "currentNodeId", "identity-verification"));
+            }
+            if ("status".equals(action)) {
+                if ("unknown".equals(input.get("sessionId"))) {
+                    return PluginResult.error(404, "会话没有运行中的流程实例：" + input.get("sessionId"));
+                }
+                return PluginResult.success(Map.of(
+                        "sessionId", input.get("sessionId"),
+                        "currentNodeId", "identity-verification"));
+            }
+            return PluginResult.error(404, "会话没有运行中的流程实例：" + input.get("sessionId"));
+        });
+
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new SessionController(flowSessionService))
+                .standaloneSetup(new SessionController(flowSessionService, pluginManager))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
+    }
+
+    @Test
+    @DisplayName("POST /api/sessions/{id}/start 启动流程并把状态推进到 INITIALIZING")
+    void testStartFlow() throws Exception {
+        mockMvc.perform(post("/api/sessions/session-001/start")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"processId\":\"fund-product-recording\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.currentNodeId").value("identity-verification"))
+                .andExpect(jsonPath("$.data.state").value("INITIALIZING"));
+
+        verify(flowSessionService).updateState("session-001", "INITIALIZING", null);
+    }
+
+    @Test
+    @DisplayName("缺少 processId 时启动返回 400")
+    void testStartWithoutProcessId() throws Exception {
+        mockMvc.perform(post("/api/sessions/session-001/start")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    @DisplayName("GET /api/sessions/{id}/flow 返回当前节点")
+    void testFlowStatus() throws Exception {
+        mockMvc.perform(get("/api/sessions/session-001/flow"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.currentNodeId").value("identity-verification"));
+    }
+
+    @Test
+    @DisplayName("GET /api/sessions/{id}/flow 无实例时返回 400")
+    void testFlowStatusMissing() throws Exception {
+        mockMvc.perform(get("/api/sessions/unknown/flow"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
     }
 
     @Test

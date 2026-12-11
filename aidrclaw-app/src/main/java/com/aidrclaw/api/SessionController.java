@@ -1,7 +1,9 @@
 package com.aidrclaw.api;
 
 import com.aidrclaw.core.entity.FlowSession;
+import com.aidrclaw.core.plugin.PluginManager;
 import com.aidrclaw.core.service.FlowSessionService;
+import com.aidrclaw.plugin.PluginResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,10 +24,15 @@ import java.util.Map;
 @RequestMapping("/api/sessions")
 public class SessionController {
 
-    private final FlowSessionService flowSessionService;
+    /** 流程引擎插件 ID，与 aidrclaw-plugins-flow 的 FlowPlugin 保持一致 */
+    private static final String FLOW_PLUGIN_ID = "flow-engine";
 
-    public SessionController(FlowSessionService flowSessionService) {
+    private final FlowSessionService flowSessionService;
+    private final PluginManager pluginManager;
+
+    public SessionController(FlowSessionService flowSessionService, PluginManager pluginManager) {
         this.flowSessionService = flowSessionService;
+        this.pluginManager = pluginManager;
     }
 
     @GetMapping
@@ -42,6 +49,63 @@ public class SessionController {
         FlowSession session = flowSessionService.findBySessionId(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("会话不存在：" + sessionId));
         return ApiResponse.ok(toView(session));
+    }
+
+    /**
+     * 启动会话的流程实例：调用 flow-engine 插件，并把会话状态推进到 INITIALIZING
+     */
+    @PostMapping("/{sessionId}/start")
+    public ApiResponse<Map<String, Object>> start(@PathVariable String sessionId,
+                                                  @RequestBody(required = false) Map<String, Object> body) {
+        FlowSession session = flowSessionService.findBySessionId(sessionId)
+                .orElseThrow(() -> new IllegalArgumentException("会话不存在：" + sessionId));
+
+        String processId = asString(body != null ? body.get("processId") : null);
+        if (processId == null || processId.isBlank()) {
+            throw new IllegalArgumentException("缺少 processId 参数");
+        }
+
+        PluginResult result = pluginManager.executePlugin(FLOW_PLUGIN_ID, Map.of(
+                "action", "start",
+                "sessionId", session.getSessionId(),
+                "processId", processId));
+        if (!result.isSuccess()) {
+            throw new IllegalArgumentException(result.getErrorMessage());
+        }
+
+        flowSessionService.updateState(session.getSessionId(), "INITIALIZING", null);
+
+        Map<String, Object> data = new LinkedHashMap<>(result.getData());
+        data.put("state", "INITIALIZING");
+        return ApiResponse.ok(data);
+    }
+
+    /**
+     * 查询会话流程实例的当前节点与历史
+     */
+    @GetMapping("/{sessionId}/flow")
+    public ApiResponse<Map<String, Object>> flowStatus(@PathVariable String sessionId) {
+        PluginResult result = pluginManager.executePlugin(FLOW_PLUGIN_ID, Map.of(
+                "action", "status",
+                "sessionId", sessionId));
+        if (!result.isSuccess()) {
+            throw new IllegalArgumentException(result.getErrorMessage());
+        }
+        return ApiResponse.ok(result.getData());
+    }
+
+    /**
+     * 推进一个节点
+     */
+    @PostMapping("/{sessionId}/advance")
+    public ApiResponse<Map<String, Object>> advance(@PathVariable String sessionId) {
+        PluginResult result = pluginManager.executePlugin(FLOW_PLUGIN_ID, Map.of(
+                "action", "advance",
+                "sessionId", sessionId));
+        if (!result.isSuccess()) {
+            throw new IllegalArgumentException(result.getErrorMessage());
+        }
+        return ApiResponse.ok(result.getData());
     }
 
     @PostMapping

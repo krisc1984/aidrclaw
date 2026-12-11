@@ -34,12 +34,13 @@ public class PluginController {
     public ApiResponse<List<Map<String, Object>>> list() {
         List<Map<String, Object>> items = new ArrayList<>();
         for (Plugin plugin : pluginManager.getAllPlugins()) {
+            String pluginId = plugin.getMetadata().getPluginId();
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("pluginId", plugin.getMetadata().getPluginId());
             item.put("name", plugin.getMetadata().getName());
             item.put("version", plugin.getMetadata().getVersion());
             item.put("description", plugin.getMetadata().getDescription());
-            item.put("enabled", pluginStateService.isEnabled(plugin));
+            item.put("enabled", pluginStateService.isEnabled(pluginId));
             items.add(item);
         }
         return ApiResponse.ok(items);
@@ -48,21 +49,20 @@ public class PluginController {
     @PatchMapping("/{pluginId}/enabled")
     public ApiResponse<Map<String, Object>> toggle(@PathVariable String pluginId,
                                                    @RequestBody Map<String, Object> body) {
-        boolean exists = pluginManager.getPlugin(pluginId).isPresent();
-        if (!exists) {
-            throw new IllegalArgumentException("插件不存在：" + pluginId);
-        }
+        Plugin plugin = pluginManager.getPlugin(pluginId)
+                .orElseThrow(() -> new IllegalArgumentException("插件不存在：" + pluginId));
+
         Object raw = body != null ? body.get("enabled") : null;
         if (!(raw instanceof Boolean)) {
             throw new IllegalArgumentException("缺少 enabled 布尔值");
         }
         boolean enabled = (Boolean) raw;
-        pluginStateService.setEnabled(pluginId, enabled);
+        pluginStateService.setEnabled(plugin, enabled);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("pluginId", pluginId);
         data.put("enabled", enabled);
-        data.put("persistent", false);
+        data.put("persistent", true);
         return ApiResponse.ok(data);
     }
 }
