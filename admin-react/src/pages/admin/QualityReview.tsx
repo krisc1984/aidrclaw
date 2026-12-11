@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
+import { QUALITY_LABELS, qualityBadgeVariant } from '@/lib/quality';
 import { api, SessionInfo, ViolationInfo } from '@/lib/api';
 
 const STATE_LABELS: Record<string, string> = {
@@ -44,14 +45,23 @@ export const QualityReview = () => {
     void load();
   }, [load]);
 
-  const inspected = useMemo(
-    () => sessions.filter(s => s.qualityScore !== undefined && s.qualityScore !== null),
-    [sessions],
-  );
-  const pending = useMemo(
-    () => sessions.filter(s => s.qualityScore === undefined || s.qualityScore === null),
-    [sessions],
-  );
+  const counts = useMemo(() => {
+    const total = sessions.length;
+    const pending = sessions.filter(s => (s.qualityState ?? 'PENDING') === 'PENDING').length;
+    const skipped = sessions.filter(s => s.qualityState === 'SKIPPED').length;
+    const passed = sessions.filter(s => s.qualityState === 'PASSED').length;
+    const failed = sessions.filter(s => s.qualityState === 'FAILED').length;
+    const judged = passed + failed;
+    return {
+      total,
+      pending,
+      skipped,
+      passed,
+      failed,
+      judged,
+      passRate: judged > 0 ? Math.round((passed / judged) * 100) : null,
+    };
+  }, [sessions]);
 
   const openReview = async (session: SessionInfo) => {
     setReviewComment('');
@@ -93,7 +103,9 @@ export const QualityReview = () => {
         <div>
           <h1 className="text-2xl font-bold">质检复核</h1>
           <p className="text-gray-600 mt-1">
-            已质检 {inspected.length} 条，待质检 {pending.length} 条（数据来自 flow_session）
+            通过 {counts.passed} · 不通过 {counts.failed} · 未质检 {counts.pending} · 不适用{' '}
+            {counts.skipped}
+            {counts.passRate !== null && ` · 通过率 ${counts.passRate}%（不含不适用）`}
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
@@ -140,7 +152,7 @@ export const QualityReview = () => {
 
           {!loading &&
             sessions.map(session => {
-              const hasQuality = session.qualityScore !== undefined && session.qualityScore !== null;
+              const state = session.qualityState ?? 'PENDING';
               const decision = decisions[session.sessionId];
               return (
                 <TableRow key={session.sessionId}>
@@ -151,14 +163,14 @@ export const QualityReview = () => {
                       {STATE_LABELS[session.state] ?? session.state}
                     </Badge>
                   </TableCell>
-                  <TableCell>{hasQuality ? session.qualityScore : '—'}</TableCell>
                   <TableCell>
-                    {hasQuality ? (
-                      <Badge variant={session.qualityPassed ? 'default' : 'destructive'}>
-                        {session.qualityPassed ? '通过' : '不通过'}
-                      </Badge>
-                    ) : (
+                    {state === 'PASSED' || state === 'FAILED' ? session.qualityScore : '—'}
+                  </TableCell>
+                  <TableCell>
+                    {state === 'PENDING' ? (
                       <span className="text-gray-400">未质检</span>
+                    ) : (
+                      <Badge variant={qualityBadgeVariant(state)}>{QUALITY_LABELS[state]}</Badge>
                     )}
                   </TableCell>
                   <TableCell>{session.violationCount ?? 0}</TableCell>
@@ -180,7 +192,7 @@ export const QualityReview = () => {
                   </TableCell>
                   <TableCell>
                     <div className="flex gap-2">
-                      {hasQuality && (
+                      {(state === 'PASSED' || state === 'FAILED') && (
                         <Button variant="outline" size="sm" onClick={() => void openReview(session)}>
                           复核
                         </Button>

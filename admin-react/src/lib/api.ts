@@ -91,6 +91,8 @@ export interface QualityReportInfo {
   timestamp?: number;
 }
 
+export type QualityState = 'PENDING' | 'PASSED' | 'FAILED' | 'SKIPPED';
+
 export interface SessionInfo {
   sessionId: string;
   state: string;
@@ -99,6 +101,8 @@ export interface SessionInfo {
   productCode?: string;
   qualityScore?: number;
   qualityPassed?: boolean;
+  /** 质检状态：没质检 / 通过 / 不通过 / 不适用 */
+  qualityState?: QualityState;
   qualityReason?: string;
   violationCount?: number;
   qualityReport?: QualityReportInfo;
@@ -153,8 +157,9 @@ export const api = {
     inspect: (sessionId: string) =>
       request<{
         sessionId: string;
-        score: number;
-        passed: boolean;
+        qualityState: QualityState;
+        score: number | null;
+        passed: boolean | null;
         reason?: string;
         violations?: ViolationInfo[];
       }>(`/sessions/${encodeURIComponent(sessionId)}/inspect`, { method: 'POST' }),

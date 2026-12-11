@@ -5,7 +5,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { api, SessionInfo } from '@/lib/api';
+import { QualityCell } from '@/components/admin/QualityCell';
+import { QUALITY_LABELS } from '@/lib/quality';
+import { api, QualityState, SessionInfo } from '@/lib/api';
 
 const PRODUCT_LABELS: Record<string, string> = {
   fund: '基金',
@@ -57,9 +59,8 @@ export const RecordList = () => {
         record.sessionId.toLowerCase().includes(keyword) ||
         (record.customerName ?? '').toLowerCase().includes(keyword);
       const matchProduct = productFilter === 'all' || record.productCode === productFilter;
-      const matchStatus =
-        statusFilter === 'all' ||
-        (statusFilter === 'passed' ? record.qualityPassed === true : record.qualityPassed === false);
+      const qualityState = record.qualityState ?? 'PENDING';
+      const matchStatus = statusFilter === 'all' || qualityState === statusFilter;
       return matchKeyword && matchProduct && matchStatus;
     });
   }, [records, searchTerm, productFilter, statusFilter]);
@@ -99,10 +100,14 @@ export const RecordList = () => {
     setError(null);
     try {
       const result = await api.sessions.inspect(sessionId);
-      setNotice(
-        `会话 ${sessionId} 质检完成：${result.score} 分，${result.passed ? '通过' : '不通过'}` +
-          (result.reason ? `（${result.reason}）` : ''),
-      );
+      if (result.qualityState === 'SKIPPED') {
+        setNotice(`会话 ${sessionId} 不适用质检：${result.reason ?? '缺少对话/录制'}（不计入通过率）`);
+      } else {
+        setNotice(
+          `会话 ${sessionId} 质检完成：${result.score ?? 0} 分，${result.passed ? '通过' : '不通过'}` +
+            (result.reason ? `（${result.reason}）` : ''),
+        );
+      }
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : '质检失败');
@@ -155,12 +160,16 @@ export const RecordList = () => {
         </Select>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
           <SelectTrigger className="w-[180px]">
-            {statusFilter === 'all' ? '全部状态' : statusFilter === 'passed' ? '通过' : '不通过'}
+            {statusFilter === 'all'
+              ? '全部质检状态'
+              : QUALITY_LABELS[statusFilter as QualityState] ?? statusFilter}
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">全部状态</SelectItem>
-            <SelectItem value="passed">通过</SelectItem>
-            <SelectItem value="failed">不通过</SelectItem>
+            <SelectItem value="all">全部质检状态</SelectItem>
+            <SelectItem value="PASSED">通过</SelectItem>
+            <SelectItem value="FAILED">不通过</SelectItem>
+            <SelectItem value="PENDING">未质检</SelectItem>
+            <SelectItem value="SKIPPED">不适用</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -219,13 +228,7 @@ export const RecordList = () => {
                   )}
                 </TableCell>
                 <TableCell>
-                  {record.qualityScore === undefined || record.qualityScore === null ? (
-                    <span className="text-gray-400">未质检</span>
-                  ) : (
-                    <Badge variant={record.qualityPassed ? 'default' : 'destructive'}>
-                      {record.qualityScore}分
-                    </Badge>
-                  )}
+                  <QualityCell session={record} />
                 </TableCell>
                 <TableCell>
                   <div className="flex gap-2">
