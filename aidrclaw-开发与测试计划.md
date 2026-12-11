@@ -435,3 +435,61 @@ DB   → quality_state=SKIPPED, quality_score=NULL, quality_passed=NULL, quality
 ```
 
 测试 106 → 111（core 新增 `QualityStateTest` 5 例：空报告、不适用、通过、不通过、`setSkipped` 清空分数；app 新增 SKIPPED / FAILED 两个接口分支）。
+
+## 十二、执行进展：P1 第四刀（AI 节点入参，2026-12-11）
+
+### 12.1 问题
+
+`NodeExecutor.executeAiNode` 构造 `PluginContext` 时 input 写死为 `Map.of()`，插件永远收不到 `action`；`identity-verification` 因此必然报「缺少 action 参数」。这不是配置问题，是链路缺了一段：**文件能存进对象存储，但没人把字节喂给插件**。
+
+### 12.2 方案
+
+三层打通，节点参数与媒体分开：
+
+1. **节点固定参数**：`ProcessNode` 新增 `params`，YAML 里可直接声明。
+   ```yaml
+   - nodeId: identity-verification
+     plugin: face
+     params: { action: compare }
+   ```
+2. **会话级媒体输入**：`start` / `advance` 接受可选 `inputs`，落在 `processInstance.context.sessionData["inputs"]`。
+   键名以 `FileId` 结尾的（如 `image1FileId`）由 `NodeExecutor` 调 `local-storage` 的 `load` 读出 `byte[]`，
+   并以去掉后缀的名字（`image1`）注入——正好对上 face 插件的入参约定，前端不用关心存储细节。
+3. **上传入口分离**：新增 `POST /api/sessions/{id}/assets`（`type=id-card` / `selfie` / 任意业务类型），
+   只返回 `fileId`，**不写 `recording_*` 字段**。原来只能借 `/recording` 传身份证照，会把会话的"录制文件"覆盖成一张 jpg，语义是错的。
+
+优先级：节点 `params` 先入 map，会话 `inputs` 后入覆盖，因此同一参数以会话输入为准。
+
+### 12.3 实测（本地 stub 人脸服务 + 真实 PostgreSQL）
+
+用 `.planning/face-stub.js` 起 8001 端口的假服务（`/face/compare` 返回 `similarity=0.93, match=true`），跑真实链路：
+
+```text
+POST /api/sessions {sessionId: verify-105923}
+POST /api/sessions/{id}/assets  (id-card.jpg, type=id-card) → fileId=4
+POST /api/sessions/{id}/assets  (selfie.jpg,  type=selfie)  → fileId=5
+POST /api/sessions/{id}/start {processId, inputs:{image1FileId:4, image2FileId:5}} → identity-verification
+POST /api/sessions/{id}/advance → identity-verification → risk-assessment      [RUNNING]
+POST /api/sessions/{id}/advance → risk-assessment → confirmation              [PAUSED]
+POST /api/sessions/{id}/advance → confirmation → complete                     [COMPLETED]
+GET  /api/sessions/{id} → state=COMPLETED result=PASS hasRecording=false
+history: identity-verification → risk-assessment → risk-disclosure → product-introduction → confirmation → complete
+```
+
+关键点：`hasRecording=false` 说明资产上传没有污染录制字段；日志里 `人脸比对完成：相似度=0.93, 匹配=true` 说明 face 插件真的拿到了两张图的字节，而不是空参数。
+
+### 12.4 顺手修掉的两个瑕疵
+
+1. **`history` 里 `complete` 出现两次**：`ProcessEngine` 在 END_NODE 分支调完 `executeNode` 后又 `markNodeCompleted` 一次，而 `executeEndNode` 内部已经标记过。去掉外层那次。
+2. `FacePlugin` 的日志用 `{:.4f}`（不是 slf4j 占位符），打出来是字面量，改回 `{}`。
+
+### 12.5 前端
+
+- `ClientRecord`：录制停止后真正调用 `/recording` 上传（原来只有一句"实际应用中会上传"的注释）；新增「身份核验」卡片，选两张图 → 自动上传 → start / advance 带 `image1FileId`、`image2FileId`，结果用提示条回显。
+- `api.sessions.start/advance` 支持可选 `inputs`；新增 `uploadAsset`。
+
+### 12.6 仍未做
+
+1. 流程里没有 ASR 节点——`asr` 插件能拿到 `audioData` 了，但没有流程定义调用它（需要补"话术播报/客户应答"节点）。
+2. 质检复核结论落库。
+3. 前端流程设计器保存回 YAML。
