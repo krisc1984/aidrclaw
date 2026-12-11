@@ -1,131 +1,263 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
+import { api, SessionInfo, ViolationInfo } from '@/lib/api';
 
-interface QualityResult {
-  id: string;
-  sessionId: string;
-  customerName: string;
-  score: number;
-  passed: boolean;
-  reason?: string;
-  violations: string[];
-  reviewStatus: 'pending' | 'approved' | 'rejected';
-  reviewComment?: string;
-}
+const STATE_LABELS: Record<string, string> = {
+  IDLE: '待开始',
+  INITIALIZING: '初始化',
+  RECORDING: '录制中',
+  INSPECTING: '质检中',
+  COMPLETED: '已完成',
+  ERROR: '异常',
+};
 
-const MOCK_RESULTS: QualityResult[] = [
-  { 
-    id: '1', 
-    sessionId: 'session-001', 
-    customerName: '张三',
-    score: 85,
-    passed: true,
-    reason: '话术完整，无违规词',
-    violations: [],
-    reviewStatus: 'pending',
-  },
-  { 
-    id: '2', 
-    sessionId: 'session-002', 
-    customerName: '李四',
-    score: 65,
-    passed: false,
-    reason: '使用违规词：保本',
-    violations: ['保本'],
-    reviewStatus: 'pending',
-  },
-];
+/** 复核结论暂时只在前端会话内保留：后端还没有复核落库接口 */
+type ReviewDecision = 'approved' | 'rejected';
 
 export const QualityReview = () => {
-  const [results] = useState<QualityResult[]>(MOCK_RESULTS);
+  const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState<SessionInfo | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [reviewComment, setReviewComment] = useState('');
-  const [openDialog, setOpenDialog] = useState<string | null>(null);
-  
-  const openReview = (id: string) => setOpenDialog(id);
-  const closeReview = () => setOpenDialog(null);
-  
+  const [decisions, setDecisions] = useState<Record<string, ReviewDecision>>({});
+  const [inspecting, setInspecting] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setSessions(await api.sessions.list());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '加载质检结果失败');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const inspected = useMemo(
+    () => sessions.filter(s => s.qualityScore !== undefined && s.qualityScore !== null),
+    [sessions],
+  );
+  const pending = useMemo(
+    () => sessions.filter(s => s.qualityScore === undefined || s.qualityScore === null),
+    [sessions],
+  );
+
+  const openReview = async (session: SessionInfo) => {
+    setReviewComment('');
+    setDetailLoading(true);
+    setDetail(session);
+    try {
+      setDetail(await api.sessions.get(session.sessionId));
+    } catch {
+      // 详情拿不到就退回列表里的数据
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleInspect = async (sessionId: string) => {
+    setInspecting(sessionId);
+    setError(null);
+    try {
+      await api.sessions.inspect(sessionId);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '质检失败');
+    } finally {
+      setInspecting(null);
+    }
+  };
+
+  const decide = (sessionId: string, decision: ReviewDecision) => {
+    setDecisions(prev => ({ ...prev, [sessionId]: decision }));
+    setDetail(null);
+  };
+
+  const describeViolation = (violation: ViolationInfo) =>
+    violation.word ?? violation.content ?? violation.description ?? JSON.stringify(violation);
+
   return (
     <div>
-      <h1 className="text-2xl font-bold mb-4">质检复核</h1>
-      
+      <div className="flex items-start justify-between mb-4">
+        <div>
+          <h1 className="text-2xl font-bold">质检复核</h1>
+          <p className="text-gray-600 mt-1">
+            已质检 {inspected.length} 条，待质检 {pending.length} 条（数据来自 flow_session）
+          </p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+          刷新
+        </Button>
+      </div>
+
+      {error && (
+        <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
       <Table>
         <TableHeader>
           <TableRow>
             <TableHead>会话 ID</TableHead>
             <TableHead>客户名称</TableHead>
+            <TableHead>流程状态</TableHead>
             <TableHead>质检分数</TableHead>
             <TableHead>结果</TableHead>
-            <TableHead>违规词</TableHead>
+            <TableHead>违规数</TableHead>
+            <TableHead>质检原因</TableHead>
             <TableHead>复核状态</TableHead>
             <TableHead>操作</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {results.map(result => (
-            <TableRow key={result.id}>
-              <TableCell className="font-mono text-sm">{result.sessionId}</TableCell>
-              <TableCell>{result.customerName}</TableCell>
-              <TableCell>{result.score}</TableCell>
-              <TableCell>
-                <Badge variant={result.passed ? 'default' : 'destructive'}>
-                  {result.passed ? '通过' : '不通过'}
-                </Badge>
-              </TableCell>
-              <TableCell>{result.violations.join(', ') || '-'}</TableCell>
-              <TableCell>
-                <Badge variant={
-                  result.reviewStatus === 'approved' ? 'default' :
-                  result.reviewStatus === 'rejected' ? 'destructive' : 'secondary'
-                }>
-                  {result.reviewStatus === 'pending' ? '待复核' : 
-                   result.reviewStatus === 'approved' ? '已通过' : '已拒绝'}
-                </Badge>
-              </TableCell>
-              <TableCell>
-                <Button 
-                  variant="outline" 
-                  size="sm"
-                  disabled={result.reviewStatus !== 'pending'}
-                  onClick={() => openReview(result.id)}
-                >
-                  复核
-                </Button>
+          {loading && (
+            <TableRow>
+              <TableCell colSpan={9} className="text-center text-gray-500">
+                加载中…
               </TableCell>
             </TableRow>
-          ))}
+          )}
+
+          {!loading && sessions.length === 0 && (
+            <TableRow>
+              <TableCell colSpan={9} className="text-center text-gray-500">
+                还没有会话，先去录制记录页创建并质检
+              </TableCell>
+            </TableRow>
+          )}
+
+          {!loading &&
+            sessions.map(session => {
+              const hasQuality = session.qualityScore !== undefined && session.qualityScore !== null;
+              const decision = decisions[session.sessionId];
+              return (
+                <TableRow key={session.sessionId}>
+                  <TableCell className="font-mono text-sm">{session.sessionId}</TableCell>
+                  <TableCell>{session.customerName ?? '—'}</TableCell>
+                  <TableCell>
+                    <Badge variant={session.state === 'ERROR' ? 'destructive' : 'default'}>
+                      {STATE_LABELS[session.state] ?? session.state}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>{hasQuality ? session.qualityScore : '—'}</TableCell>
+                  <TableCell>
+                    {hasQuality ? (
+                      <Badge variant={session.qualityPassed ? 'default' : 'destructive'}>
+                        {session.qualityPassed ? '通过' : '不通过'}
+                      </Badge>
+                    ) : (
+                      <span className="text-gray-400">未质检</span>
+                    )}
+                  </TableCell>
+                  <TableCell>{session.violationCount ?? 0}</TableCell>
+                  <TableCell className="max-w-[220px] truncate" title={session.qualityReason ?? ''}>
+                    {session.qualityReason ?? '—'}
+                  </TableCell>
+                  <TableCell>
+                    <Badge
+                      variant={
+                        decision === 'approved'
+                          ? 'default'
+                          : decision === 'rejected'
+                            ? 'destructive'
+                            : 'secondary'
+                      }
+                    >
+                      {decision === 'approved' ? '已通过' : decision === 'rejected' ? '已拒绝' : '待复核'}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex gap-2">
+                      {hasQuality && (
+                        <Button variant="outline" size="sm" onClick={() => void openReview(session)}>
+                          复核
+                        </Button>
+                      )}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={inspecting === session.sessionId}
+                        onClick={() => void handleInspect(session.sessionId)}
+                      >
+                        {inspecting === session.sessionId ? '质检中…' : '重新质检'}
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
         </TableBody>
       </Table>
-      
-      {openDialog && (
-        <DialogContent>
+
+      {detail && (
+        <DialogContent className="max-w-2xl" onClose={() => setDetail(null)}>
           <DialogHeader>
-            <DialogTitle>质检复核 - {openDialog}</DialogTitle>
+            <DialogTitle>质检复核 - {detail.sessionId}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <div><span className="font-bold">质检分数：</span>85</div>
-              <div><span className="font-bold">结果：</span>通过</div>
-              <div><span className="font-bold">原因：</span>话术完整</div>
+            <div className="space-y-4">
+              <div className="space-y-1 text-sm">
+                <div>
+                  <span className="font-bold">质检分数：</span>
+                  {detail.qualityScore ?? '—'}
+                </div>
+                <div>
+                  <span className="font-bold">结果：</span>
+                  {detail.qualityPassed ? '通过' : '不通过'}
+                </div>
+                <div>
+                  <span className="font-bold">原因：</span>
+                  {detail.qualityReason ?? '—'}
+                </div>
+              </div>
+
+              <div className="space-y-1 text-sm">
+                <div className="font-bold">违规明细</div>
+                {detailLoading ? (
+                  <div className="text-gray-500">加载中…</div>
+                ) : detail.qualityReport?.violations?.length ? (
+                  <ul className="list-disc pl-5">
+                    {detail.qualityReport.violations.map((v, index) => (
+                      <li key={index}>{describeViolation(v)}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="text-gray-500">无违规记录</div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-sm font-medium">复核意见</label>
+                <Textarea
+                  placeholder="请输入复核意见"
+                  value={reviewComment}
+                  onChange={e => setReviewComment(e.target.value)}
+                  rows={3}
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button onClick={() => decide(detail.sessionId, 'approved')}>通过</Button>
+                <Button variant="destructive" onClick={() => decide(detail.sessionId, 'rejected')}>
+                  拒绝
+                </Button>
+                <span className="text-xs text-gray-500">
+                  复核结论暂未落库（后端复核接口待开发），仅本页会话内有效
+                </span>
+              </div>
             </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">复核意见</label>
-              <Textarea 
-                placeholder="请输入复核意见" 
-                value={reviewComment}
-                onChange={e => setReviewComment(e.target.value)}
-                rows={4}
-              />
-            </div>
-            <div className="flex gap-2">
-              <Button onClick={closeReview} variant="default">通过</Button>
-              <Button onClick={closeReview} variant="destructive">拒绝</Button>
-            </div>
-          </div>
-        </DialogContent>
+          </DialogContent>
       )}
     </div>
   );

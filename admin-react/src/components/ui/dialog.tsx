@@ -9,10 +9,21 @@ const DialogTrigger: React.FC<{ children: React.ReactNode; onClick?: () => void 
   return <div onClick={onClick}>{children}</div>;
 };
 
-const DialogContent: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className }) => {
+const DialogContent: React.FC<{
+  children: React.ReactNode;
+  className?: string;
+  /** 传入后点击遮罩可关闭；不传则遮罩不响应点击 */
+  onClose?: () => void;
+}> = ({ children, className, onClose }) => {
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center">
-      <div className={cn("relative bg-white p-6 rounded-lg shadow-lg max-w-md w-full mx-4", className)}>
+    <div
+      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center"
+      onClick={onClose}
+    >
+      <div
+        className={cn("relative bg-white p-6 rounded-lg shadow-lg max-w-md w-full mx-4", className)}
+        onClick={event => event.stopPropagation()}
+      >
         {children}
       </div>
     </div>

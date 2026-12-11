@@ -73,6 +73,24 @@ export interface FlowDetail extends FlowSummary {
   nodes: FlowNodeInfo[];
 }
 
+export interface ViolationInfo {
+  type?: string;
+  word?: string;
+  content?: string;
+  description?: string;
+  timestamp?: number;
+  [key: string]: unknown;
+}
+
+export interface QualityReportInfo {
+  score?: number;
+  passed?: boolean;
+  reason?: string;
+  violations?: ViolationInfo[];
+  sessionId?: string;
+  timestamp?: number;
+}
+
 export interface SessionInfo {
   sessionId: string;
   state: string;
@@ -81,6 +99,12 @@ export interface SessionInfo {
   productCode?: string;
   qualityScore?: number;
   qualityPassed?: boolean;
+  qualityReason?: string;
+  violationCount?: number;
+  qualityReport?: QualityReportInfo;
+  hasRecording?: boolean;
+  recordingSize?: number;
+  playUrl?: string | null;
   startTime?: string;
   endTime?: string;
   durationSeconds?: number;
@@ -126,5 +150,34 @@ export const api = {
         success?: boolean;
         errorMessage?: string;
       }>(`/sessions/${encodeURIComponent(sessionId)}/advance`, { method: 'POST' }),
+    inspect: (sessionId: string) =>
+      request<{
+        sessionId: string;
+        score: number;
+        passed: boolean;
+        reason?: string;
+        violations?: ViolationInfo[];
+      }>(`/sessions/${encodeURIComponent(sessionId)}/inspect`, { method: 'POST' }),
+    /** 上传录制文件（multipart，不能带 JSON 头） */
+    uploadRecording: async (sessionId: string, file: Blob, filename?: string) => {
+      const form = new FormData();
+      form.append('file', file, filename ?? 'recording.webm');
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/recording`, {
+        method: 'POST',
+        body: form,
+      });
+      const payload = (await response.json()) as ApiEnvelope<{
+        sessionId: string;
+        fileId: number;
+        fileSize: number;
+        fileHash: string;
+        playUrl: string;
+      }>;
+      if (!response.ok || payload.code !== 0) {
+        throw new ApiError(payload?.message ?? `上传失败（HTTP ${response.status}）`, response.status);
+      }
+      return payload.data;
+    },
+    recordingUrl: (sessionId: string) => `/api/sessions/${encodeURIComponent(sessionId)}/recording`,
   },
 };

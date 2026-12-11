@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { api, SessionInfo } from '@/lib/api';
 
 const PRODUCT_LABELS: Record<string, string> = {
@@ -28,6 +29,9 @@ export const RecordList = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [productFilter, setProductFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [playing, setPlaying] = useState<SessionInfo | null>(null);
+  const [inspecting, setInspecting] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -76,6 +80,37 @@ export const RecordList = () => {
     return value.replace('T', ' ').slice(0, 19);
   };
 
+  const formatSize = (bytes?: number) => {
+    if (bytes === undefined || bytes === null) {
+      return '—';
+    }
+    if (bytes < 1024) {
+      return `${bytes} B`;
+    }
+    if (bytes < 1024 * 1024) {
+      return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  };
+
+  const handleInspect = async (sessionId: string) => {
+    setInspecting(sessionId);
+    setNotice(null);
+    setError(null);
+    try {
+      const result = await api.sessions.inspect(sessionId);
+      setNotice(
+        `会话 ${sessionId} 质检完成：${result.score} 分，${result.passed ? '通过' : '不通过'}` +
+          (result.reason ? `（${result.reason}）` : ''),
+      );
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '质检失败');
+    } finally {
+      setInspecting(null);
+    }
+  };
+
   return (
     <div>
       <div className="flex items-start justify-between mb-4">
@@ -91,6 +126,12 @@ export const RecordList = () => {
       {error && (
         <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
+        </div>
+      )}
+
+      {notice && (
+        <div className="mb-4 rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700">
+          {notice}
         </div>
       )}
 
@@ -133,13 +174,15 @@ export const RecordList = () => {
             <TableHead>开始时间</TableHead>
             <TableHead>时长</TableHead>
             <TableHead>流程状态</TableHead>
+            <TableHead>录制文件</TableHead>
             <TableHead>质检分数</TableHead>
+            <TableHead>操作</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {loading && (
             <TableRow>
-              <TableCell colSpan={7} className="text-center text-gray-500">
+              <TableCell colSpan={9} className="text-center text-gray-500">
                 加载中…
               </TableCell>
             </TableRow>
@@ -147,7 +190,7 @@ export const RecordList = () => {
 
           {!loading && filtered.length === 0 && (
             <TableRow>
-              <TableCell colSpan={7} className="text-center text-gray-500">
+              <TableCell colSpan={9} className="text-center text-gray-500">
                 {records.length === 0 ? '暂无录制记录，先创建一条会话试试' : '没有匹配的记录'}
               </TableCell>
             </TableRow>
@@ -169,6 +212,13 @@ export const RecordList = () => {
                   </Badge>
                 </TableCell>
                 <TableCell>
+                  {record.hasRecording ? (
+                    <span className="text-sm">{formatSize(record.recordingSize)}</span>
+                  ) : (
+                    <span className="text-gray-400">无</span>
+                  )}
+                </TableCell>
+                <TableCell>
                   {record.qualityScore === undefined || record.qualityScore === null ? (
                     <span className="text-gray-400">未质检</span>
                   ) : (
@@ -177,10 +227,48 @@ export const RecordList = () => {
                     </Badge>
                   )}
                 </TableCell>
+                <TableCell>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!record.hasRecording}
+                      onClick={() => setPlaying(record)}
+                    >
+                      回放
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={inspecting === record.sessionId}
+                      onClick={() => void handleInspect(record.sessionId)}
+                    >
+                      {inspecting === record.sessionId ? '质检中…' : '质检'}
+                    </Button>
+                  </div>
+                </TableCell>
               </TableRow>
             ))}
         </TableBody>
       </Table>
+
+      {playing && (
+        <DialogContent className="max-w-3xl" onClose={() => setPlaying(null)}>
+          <DialogHeader>
+            <DialogTitle>录制回放 - {playing.sessionId}</DialogTitle>
+          </DialogHeader>
+          <video
+            key={playing.sessionId}
+            className="w-full rounded-md bg-black"
+            controls
+            autoPlay
+            src={api.sessions.recordingUrl(playing.sessionId)}
+          />
+          <div className="text-sm text-gray-600">
+            客户：{playing.customerName ?? '—'}　文件大小：{formatSize(playing.recordingSize)}
+          </div>
+        </DialogContent>
+      )}
     </div>
   );
 };

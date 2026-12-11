@@ -71,7 +71,7 @@ public class SessionController {
     public ApiResponse<Map<String, Object>> detail(@PathVariable String sessionId) {
         FlowSession session = flowSessionService.findBySessionId(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("会话不存在：" + sessionId));
-        return ApiResponse.ok(toView(session));
+        return ApiResponse.ok(toView(session, true));
     }
 
     /**
@@ -247,6 +247,10 @@ public class SessionController {
     }
 
     private Map<String, Object> toView(FlowSession session) {
+        return toView(session, false);
+    }
+
+    private Map<String, Object> toView(FlowSession session, boolean withReport) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("sessionId", session.getSessionId());
         item.put("state", session.getState());
@@ -262,7 +266,30 @@ public class SessionController {
         item.put("startTime", session.getStartTime());
         item.put("endTime", session.getEndTime());
         item.put("durationSeconds", durationSeconds(session));
+
+        Map<String, Object> report = parseReport(session.getQualityReport());
+        if (report != null) {
+            item.put("qualityReason", report.get("reason"));
+            Object violations = report.get("violations");
+            item.put("violationCount", violations instanceof List<?> list ? list.size() : 0);
+            if (withReport) {
+                item.put("qualityReport", report);
+            }
+        }
         return item;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseReport(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, Map.class);
+        } catch (Exception e) {
+            log.warn("质检报告解析失败：{}", e.getMessage());
+            return null;
+        }
     }
 
     private Long durationSeconds(FlowSession session) {
