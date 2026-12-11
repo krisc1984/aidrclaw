@@ -9,6 +9,7 @@ import com.aidrclaw.core.rule.RuleScriptContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -26,6 +27,13 @@ import java.util.Map;
 public class NodeExecutor {
     
     private static final Logger logger = LoggerFactory.getLogger(NodeExecutor.class);
+
+    /** 会话级输入在 sessionData 里的键名 */
+    public static final String SESSION_INPUTS_KEY = "inputs";
+    /** 以该后缀结尾的输入会被当作 storage 文件 ID，读成 byte[] 注入 */
+    public static final String FILE_ID_SUFFIX = "FileId";
+    /** 读取媒体文件用的存储插件 */
+    private static final String STORAGE_PLUGIN_ID = "local-storage";
     
     private final PluginManager pluginManager;
     private final RuleEngine ruleEngine;
@@ -63,9 +71,17 @@ public class NodeExecutor {
             return PluginResult.error("AI_NODE must have a plugin configured");
         }
 
+        Map<String, Object> input;
+        try {
+            input = buildNodeInput(node, instance);
+        } catch (Exception e) {
+            logger.error("构建节点 {} 入参失败：{}", node.getNodeId(), e.getMessage());
+            return PluginResult.error("构建节点入参失败：" + e.getMessage());
+        }
+
         // PluginContext 的 config/input 为不可变视图，必须在构造时注入会话数据
         PluginContext pluginContext = new PluginContext(
-                instance.getContext().getSessionData(), Map.of());
+                instance.getContext().getSessionData(), input);
 
         try {
             Plugin plugin = pluginManager.getPlugin(pluginId).orElse(null);
@@ -84,6 +100,65 @@ public class NodeExecutor {
         } catch (Exception e) {
             logger.error("Failed to execute AI node {}: {}", node.getNodeId(), e.getMessage());
             return PluginResult.error("Plugin execution failed: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 组装插件入参：节点固定 params + 会话级媒体输入。
+     *
+     * <p>会话输入里以 {@code FileId} 结尾的键（如 {@code image1FileId}）会被 storage 插件
+     * 读成 {@code byte[]}，并以去掉前缀后的名字（{@code image1}）注入，
+     * 正好对应 face / asr 插件的入参约定。</p>
+     */
+    private Map<String, Object> buildNodeInput(ProcessNode node, ProcessInstance instance) {
+        Map<String, Object> input = new LinkedHashMap<>();
+        if (node.getParams() != null) {
+            input.putAll(node.getParams());
+        }
+
+        Object rawInputs = instance.getContext().getSessionData().get(SESSION_INPUTS_KEY);
+        if (!(rawInputs instanceof Map<?, ?> sessionInputs)) {
+            return input;
+        }
+
+        for (Map.Entry<?, ?> entry : sessionInputs.entrySet()) {
+            String key = String.valueOf(entry.getKey());
+            Object value = entry.getValue();
+            if (value == null) {
+                continue;
+            }
+            if (key.endsWith(FILE_ID_SUFFIX)) {
+                String paramName = key.substring(0, key.length() - FILE_ID_SUFFIX.length());
+                byte[] data = loadFileBytes(toLong(value));
+                if (data != null) {
+                    input.put(paramName, data);
+                }
+            } else {
+                input.put(key, value);
+            }
+        }
+        return input;
+    }
+
+    private byte[] loadFileBytes(Long fileId) {
+        PluginResult loaded = pluginManager.executePlugin(STORAGE_PLUGIN_ID, Map.of(
+                "action", "load",
+                "fileId", fileId));
+        if (!loaded.isSuccess()) {
+            logger.warn("读取文件 {} 失败：{}", fileId, loaded.getErrorMessage());
+            return null;
+        }
+        return loaded.getData("data", byte[].class);
+    }
+
+    private Long toLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
     

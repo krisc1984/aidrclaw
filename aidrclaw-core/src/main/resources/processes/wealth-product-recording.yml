@@ -10,10 +10,13 @@ description: 标准理财产品销售双录流程，包含身份核验、风险�
 
 nodes:
   # 节点 1: 身份核验
+  # params.action 是 face 插件必填入参；image1/image2 由会话级 inputs 提供
   - nodeId: identity-verification
     name: 身份核验
     nodeType: AI_NODE
     plugin: face
+    params:
+      action: compare
     timeout: 300
     maxRetries: 3
     retryDelay: 1000

@@ -2,6 +2,7 @@ package com.aidrclaw.plugin.flow;
 
 import com.aidrclaw.core.process.ProcessDefinition;
 import com.aidrclaw.core.process.ProcessDefinitionLoader;
+import com.aidrclaw.core.process.NodeExecutor;
 import com.aidrclaw.core.process.ProcessEngine;
 import com.aidrclaw.core.process.ProcessInstance;
 import com.aidrclaw.core.process.ProcessNode;
@@ -71,11 +72,12 @@ public class FlowPlugin implements Plugin {
                 case "detail":
                     return definitionDetail(context.getInputString("processId"));
                 case "start":
-                    return startProcess(context.getInputString("sessionId"), context.getInputString("processId"));
+                    return startProcess(context.getInputString("sessionId"),
+                            context.getInputString("processId"), readInputs(context));
                 case "status":
                     return processStatus(context.getInputString("sessionId"));
                 case "advance":
-                    return advance(context.getInputString("sessionId"));
+                    return advance(context.getInputString("sessionId"), readInputs(context));
                 default:
                     return PluginResult.error(400, "不支持的 action：" + action);
             }
@@ -83,6 +85,22 @@ public class FlowPlugin implements Plugin {
             log.error("流程插件执行失败：action={}", action, e);
             return PluginResult.error("流程插件执行失败：" + e.getMessage());
         }
+    }
+
+    /**
+     * 从插件输入里取出会话级媒体输入（inputs）。
+     *
+     * <p>约定：值为 map 的 {@code inputs} 字段，形如
+     * {@code {"image1FileId": 12, "image2FileId": 13}}，由 NodeExecutor 在节点执行时
+     * 通过 storage 插件转成 byte[] 传给 AI 插件。</p>
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> readInputs(PluginContext context) {
+        Object raw = context.getInput("inputs", Object.class);
+        if (raw instanceof Map<?, ?> map) {
+            return (Map<String, Object>) map;
+        }
+        return Map.of();
     }
 
     @Override
@@ -142,6 +160,7 @@ public class FlowPlugin implements Plugin {
                     item.put("plugin", node.getPlugin());
                     item.put("timeout", node.getTimeout());
                     item.put("maxRetries", node.getMaxRetries());
+                    item.put("params", node.getParams());
                     nodes.add(item);
                 }
                 detail.put("nodes", nodes);
@@ -153,7 +172,8 @@ public class FlowPlugin implements Plugin {
         return PluginResult.error(404, "流程定义不存在：" + processId);
     }
 
-    private PluginResult startProcess(String sessionId, String processId) throws Exception {
+    private PluginResult startProcess(String sessionId, String processId,
+                                      Map<String, Object> inputs) throws Exception {
         if (sessionId == null || sessionId.isBlank()) {
             return PluginResult.error(400, "缺少 sessionId 参数");
         }
@@ -161,7 +181,11 @@ public class FlowPlugin implements Plugin {
             return PluginResult.error(400, "缺少 processId 参数");
         }
 
-        ProcessInstance instance = processEngine.startProcess(processId, sessionId, Map.of());
+        Map<String, Object> initialData = new HashMap<>();
+        if (inputs != null && !inputs.isEmpty()) {
+            initialData.put(NodeExecutor.SESSION_INPUTS_KEY, inputs);
+        }
+        ProcessInstance instance = processEngine.startProcess(processId, sessionId, initialData);
         flowSessionService.updateState(sessionId, "INITIALIZING", null);
 
         Map<String, Object> data = new HashMap<>();
@@ -188,13 +212,18 @@ public class FlowPlugin implements Plugin {
         return PluginResult.success(data);
     }
 
-    private PluginResult advance(String sessionId) {
+    private PluginResult advance(String sessionId, Map<String, Object> inputs) {
         if (sessionId == null || sessionId.isBlank()) {
             return PluginResult.error(400, "缺少 sessionId 参数");
         }
         ProcessInstance instance = processEngine.getInstance(sessionId);
         if (instance == null) {
             return PluginResult.error(404, "会话没有运行中的流程实例：" + sessionId);
+        }
+
+        // 人工环节（如上传人脸照、音频）再推进时，把新输入并入会话数据
+        if (inputs != null && !inputs.isEmpty()) {
+            instance.getContext().getSessionData().put(NodeExecutor.SESSION_INPUTS_KEY, inputs);
         }
 
         String nodeIdBefore = instance.getCurrentNodeId();

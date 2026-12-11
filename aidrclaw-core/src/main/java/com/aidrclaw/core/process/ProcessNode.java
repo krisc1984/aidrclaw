@@ -2,7 +2,9 @@ package com.aidrclaw.core.process;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 流程节点定义
@@ -71,6 +73,15 @@ public class ProcessNode {
      */
     @JsonProperty("transitions")
     private List<Transition> transitions;
+
+    /**
+     * 传给插件的固定入参（AI_NODE 用）。
+     *
+     * <p>例如 face 插件需要 {@code action: compare}，ASR 需要 {@code sampleRate}。
+     * 运行时会与会话级媒体输入合并，媒体输入优先级更高。</p>
+     */
+    @JsonProperty("params")
+    private Map<String, Object> params = new LinkedHashMap<>();
     
     public ProcessNode() {
     }
@@ -145,6 +156,14 @@ public class ProcessNode {
     
     public void setTransitions(List<Transition> transitions) {
         this.transitions = transitions;
+    }
+
+    public Map<String, Object> getParams() {
+        return params;
+    }
+
+    public void setParams(Map<String, Object> params) {
+        this.params = params != null ? params : new LinkedHashMap<>();
     }
     
     @Override
