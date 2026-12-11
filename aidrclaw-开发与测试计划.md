@@ -265,3 +265,40 @@ MinIO 未启动只会让 `minio-storage` 插件初始化失败并记 ERROR，**�
 4. **CI**：GitHub Actions 未配置（建议 `mvn -B verify` + `npm ci && npm run build`）。
 5. **提交**：本轮改动全部留在工作区未提交，等你确认后再拆 commit（建议拆成"构造调整"、"缺陷修复"、"文档更新"三个）。
 6. **依赖升级**：Flyway 9.22.3 对 PostgreSQL 18 提示"版本未经测试"，生产前建议升到 Flyway 10.x。
+
+---
+
+## 九、执行进展：P1 第一刀（2026-12-10 下午）
+
+### 9.1 本轮交付
+
+| 项 | 结果 |
+|---|---|
+| `aidrclaw-plugins-flow` 空模块 | 已实现 `FlowPlugin`（pluginId `flow-engine`），支持 list / detail / start / status / advance |
+| 业务 REST 层 | `/api/plugins`、`/api/flows`、`/api/sessions` 三组接口，统一 `{code,message,data}` 响应 + 全局异常处理 + CORS |
+| 数据库 | 新增 `V3__add_session_business_fields.sql`：会话表补客户名、产品、质检分数字段 |
+| 前端 | 新增 `lib/api.ts`；插件市场、录制记录改为读真实接口；流程设计器从 classpath 流程定义渲染画布 |
+| 测试 | 新增 11 个用例（flow 插件 5 + 接口层 6），全量 **93 用例全绿** |
+
+实测（本地 PostgreSQL + `aidrclaw-app` fat jar）：
+
+```text
+GET  /api/plugins  → 7 个插件（含 flow-engine）
+GET  /api/flows    → 2 个流程定义：fund-product-recording / wealth-product-recording
+POST /api/sessions → 201 等价成功，返回 sessionId + 状态 IDLE
+GET  /api/sessions → 能读回刚写入的会话（V3 字段生效）
+Vite :3000/api/*   → 代理到 :8080 返回同一份 JSON，前端构建通过（409.82 kB / gzip 134.64 kB）
+```
+
+### 9.2 刻意没做的部分（避免假装完成）
+
+- **插件启停不持久化**：`PluginStateService` 只存内存，接口返回 `persistent: false`；真正落库要写 `plugin_instance` 表。
+- **流程设计器只读**：画布可以从真实流程定义加载并继续编辑，但没有「保存回 YAML」，节点类型也只映射了 AI/CONDITION/HUMAN 三类。
+- **录制回放未接**：`flow_session` 没有视频地址字段，录制记录页已去掉回放按钮，等存储链路打通后再加。
+- **质检结果仍无表**：`quality_score` / `quality_passed` 字段已就位，但质检 Agent 还没把结果写进去。
+
+### 9.3 下一轮建议顺序
+
+1. 会话全链路：`POST /api/sessions` → 调 flow-engine 的 `start` → 前端双录页轮询 `status`，把"一条双录跑通"闭环。
+2. 质检落库：QualityInspectionAgent 产出写回 `flow_session.quality_*`，管理后台质检页接真。
+3. 插件启停落库 + `plugin_instance` 表读写，让插件市场开关具备持久语义。
