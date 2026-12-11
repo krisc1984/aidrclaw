@@ -16,8 +16,14 @@ const STATE_LABELS: Record<string, string> = {
   ERROR: '异常',
 };
 
-/** 复核结论暂时只在前端会话内保留：后端还没有复核落库接口 */
-type ReviewDecision = 'approved' | 'rejected';
+/** 复核结论已落库（review_state / review_comment / reviewer / reviewed_at） */
+type ReviewDecision = 'approve' | 'reject';
+
+const REVIEW_LABELS: Record<string, string> = {
+  PENDING: '待复核',
+  APPROVED: '复核通过',
+  REJECTED: '复核驳回',
+};
 
 export const QualityReview = () => {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -26,7 +32,8 @@ export const QualityReview = () => {
   const [detail, setDetail] = useState<SessionInfo | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [reviewComment, setReviewComment] = useState('');
-  const [decisions, setDecisions] = useState<Record<string, ReviewDecision>>({});
+  const [reviewer, setReviewer] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [inspecting, setInspecting] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -52,6 +59,7 @@ export const QualityReview = () => {
     const passed = sessions.filter(s => s.qualityState === 'PASSED').length;
     const failed = sessions.filter(s => s.qualityState === 'FAILED').length;
     const judged = passed + failed;
+    const reviewed = sessions.filter(s => (s.reviewState ?? 'PENDING') !== 'PENDING').length;
     return {
       total,
       pending,
@@ -59,12 +67,14 @@ export const QualityReview = () => {
       passed,
       failed,
       judged,
+      reviewed,
       passRate: judged > 0 ? Math.round((passed / judged) * 100) : null,
     };
   }, [sessions]);
 
   const openReview = async (session: SessionInfo) => {
-    setReviewComment('');
+    setReviewComment(session.reviewComment ?? '');
+    setReviewer(session.reviewer ?? '');
     setDetailLoading(true);
     setDetail(session);
     try {
@@ -89,9 +99,18 @@ export const QualityReview = () => {
     }
   };
 
-  const decide = (sessionId: string, decision: ReviewDecision) => {
-    setDecisions(prev => ({ ...prev, [sessionId]: decision }));
-    setDetail(null);
+  const decide = async (sessionId: string, decision: ReviewDecision) => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.sessions.review(sessionId, decision, reviewComment || undefined, reviewer || undefined);
+      setDetail(null);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '提交复核结论失败');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const describeViolation = (violation: ViolationInfo) =>
@@ -104,7 +123,7 @@ export const QualityReview = () => {
           <h1 className="text-2xl font-bold">质检复核</h1>
           <p className="text-gray-600 mt-1">
             通过 {counts.passed} · 不通过 {counts.failed} · 未质检 {counts.pending} · 不适用{' '}
-            {counts.skipped}
+            {counts.skipped} · 已复核 {counts.reviewed}
             {counts.passRate !== null && ` · 通过率 ${counts.passRate}%（不含不适用）`}
           </p>
         </div>
@@ -153,7 +172,7 @@ export const QualityReview = () => {
           {!loading &&
             sessions.map(session => {
               const state = session.qualityState ?? 'PENDING';
-              const decision = decisions[session.sessionId];
+              const review = session.reviewState ?? 'PENDING';
               return (
                 <TableRow key={session.sessionId}>
                   <TableCell className="font-mono text-sm">{session.sessionId}</TableCell>
@@ -178,17 +197,24 @@ export const QualityReview = () => {
                     {session.qualityReason ?? '—'}
                   </TableCell>
                   <TableCell>
-                    <Badge
-                      variant={
-                        decision === 'approved'
-                          ? 'default'
-                          : decision === 'rejected'
-                            ? 'destructive'
-                            : 'secondary'
-                      }
-                    >
-                      {decision === 'approved' ? '已通过' : decision === 'rejected' ? '已拒绝' : '待复核'}
-                    </Badge>
+                    <div className="flex flex-col gap-1">
+                      <Badge
+                        variant={
+                          review === 'APPROVED'
+                            ? 'default'
+                            : review === 'REJECTED'
+                              ? 'destructive'
+                              : 'secondary'
+                        }
+                      >
+                        {REVIEW_LABELS[review] ?? review}
+                      </Badge>
+                      {session.reviewer && (
+                        <span className="text-xs text-gray-500" title={session.reviewComment ?? ''}>
+                          {session.reviewer}
+                        </span>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <div className="flex gap-2">
@@ -232,6 +258,18 @@ export const QualityReview = () => {
                   <span className="font-bold">原因：</span>
                   {detail.qualityReason ?? '—'}
                 </div>
+                <div>
+                  <span className="font-bold">复核：</span>
+                  {REVIEW_LABELS[detail.reviewState ?? 'PENDING'] ?? '待复核'}
+                  {detail.reviewer ? ` · ${detail.reviewer}` : ''}
+                  {detail.reviewedAt ? ` · ${new Date(detail.reviewedAt).toLocaleString()}` : ''}
+                </div>
+                {detail.reviewComment && (
+                  <div>
+                    <span className="font-bold">复核意见：</span>
+                    {detail.reviewComment}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1 text-sm">
@@ -257,16 +295,27 @@ export const QualityReview = () => {
                   onChange={e => setReviewComment(e.target.value)}
                   rows={3}
                 />
+                <label className="text-sm font-medium">复核人</label>
+                <input
+                  className="w-full rounded-md border px-3 py-2 text-sm"
+                  placeholder="请输入复核人姓名"
+                  value={reviewer}
+                  onChange={e => setReviewer(e.target.value)}
+                />
               </div>
 
               <div className="flex items-center gap-2">
-                <Button onClick={() => decide(detail.sessionId, 'approved')}>通过</Button>
-                <Button variant="destructive" onClick={() => decide(detail.sessionId, 'rejected')}>
+                <Button disabled={submitting} onClick={() => void decide(detail.sessionId, 'approve')}>
+                  {submitting ? '提交中…' : '通过'}
+                </Button>
+                <Button
+                  variant="destructive"
+                  disabled={submitting}
+                  onClick={() => void decide(detail.sessionId, 'reject')}
+                >
                   拒绝
                 </Button>
-                <span className="text-xs text-gray-500">
-                  复核结论暂未落库（后端复核接口待开发），仅本页会话内有效
-                </span>
+                <span className="text-xs text-gray-500">复核结论、意见与复核人将写入会话记录</span>
               </div>
             </div>
           </DialogContent>

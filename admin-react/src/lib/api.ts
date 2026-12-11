@@ -93,6 +93,9 @@ export interface QualityReportInfo {
 
 export type QualityState = 'PENDING' | 'PASSED' | 'FAILED' | 'SKIPPED';
 
+/** 人工复核状态：只有质检给出明确结论才有复核 */
+export type ReviewState = 'PENDING' | 'APPROVED' | 'REJECTED';
+
 export interface SessionInfo {
   sessionId: string;
   state: string;
@@ -106,6 +109,11 @@ export interface SessionInfo {
   qualityReason?: string;
   violationCount?: number;
   qualityReport?: QualityReportInfo;
+  /** 人工复核状态、意见、复核人与时间 */
+  reviewState?: ReviewState;
+  reviewComment?: string | null;
+  reviewer?: string | null;
+  reviewedAt?: string | null;
   hasRecording?: boolean;
   recordingSize?: number;
   playUrl?: string | null;
@@ -166,6 +174,20 @@ export const api = {
         reason?: string;
         violations?: ViolationInfo[];
       }>(`/sessions/${encodeURIComponent(sessionId)}/inspect`, { method: 'POST' }),
+    /** 提交人工复核结论：decision 为 approve / reject */
+    review: (sessionId: string, decision: 'approve' | 'reject', comment?: string, reviewer?: string) =>
+      request<{
+        sessionId: string;
+        qualityState: QualityState;
+        qualityScore: number | null;
+        reviewState: ReviewState;
+        reviewComment: string | null;
+        reviewer: string | null;
+        reviewedAt: string | null;
+      }>(`/sessions/${encodeURIComponent(sessionId)}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, comment, reviewer }),
+      }),
     /** 上传录制文件（multipart，不能带 JSON 头） */
     uploadRecording: async (sessionId: string, file: Blob, filename?: string) => {
       const form = new FormData();
