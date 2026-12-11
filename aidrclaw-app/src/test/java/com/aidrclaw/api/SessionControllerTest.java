@@ -1,6 +1,7 @@
 package com.aidrclaw.api;
 
 import com.aidrclaw.core.entity.FlowSession;
+import com.aidrclaw.core.entity.QualityState;
 import com.aidrclaw.core.plugin.PluginManager;
 import com.aidrclaw.core.service.FlowSessionService;
 import com.aidrclaw.plugin.PluginResult;
@@ -22,6 +23,7 @@ import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -185,21 +187,62 @@ class SessionControllerTest {
     }
 
     @Test
-    @DisplayName("POST /api/sessions/{id}/inspect 质检结果落库")
+    @DisplayName("POST /api/sessions/{id}/inspect 质检通过：写 PASSED 与分数")
     void testInspect() throws Exception {
         QualityReport report = QualityReport.builder()
                 .sessionId("session-001")
                 .score(72)
                 .passed(true)
+                .applicable(true)
                 .build();
         when(qualityInspectionAgent.inspect("session-001")).thenReturn(report);
 
         mockMvc.perform(post("/api/sessions/session-001/inspect"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.qualityState").value("PASSED"))
                 .andExpect(jsonPath("$.data.score").value(72))
                 .andExpect(jsonPath("$.data.passed").value(true));
 
-        verify(flowSessionService).saveQuality(eq("session-001"), eq(72), eq(true), any());
+        verify(flowSessionService).saveQuality(eq("session-001"), eq(QualityState.PASSED),
+                eq(72), eq(true), any());
+    }
+
+    @Test
+    @DisplayName("质检不适用时记为 SKIPPED，不写分数也不算不通过")
+    void testInspectSkipped() throws Exception {
+        QualityReport report = QualityReport.builder()
+                .sessionId("session-001")
+                .applicable(false)
+                .reason("未找到对话状态，无可质检内容")
+                .build();
+        when(qualityInspectionAgent.inspect("session-001")).thenReturn(report);
+
+        mockMvc.perform(post("/api/sessions/session-001/inspect"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.qualityState").value("SKIPPED"))
+                .andExpect(jsonPath("$.data.score").doesNotExist())
+                .andExpect(jsonPath("$.data.passed").doesNotExist());
+
+        verify(flowSessionService).saveQuality(eq("session-001"), eq(QualityState.SKIPPED),
+                isNull(), isNull(), any());
+    }
+
+    @Test
+    @DisplayName("质检不通过时记为 FAILED")
+    void testInspectFailed() throws Exception {
+        QualityReport report = QualityReport.builder()
+                .sessionId("session-001")
+                .score(40)
+                .passed(false)
+                .applicable(true)
+                .reason("命中违规词：保本")
+                .build();
+        when(qualityInspectionAgent.inspect("session-001")).thenReturn(report);
+
+        mockMvc.perform(post("/api/sessions/session-001/inspect"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.qualityState").value("FAILED"))
+                .andExpect(jsonPath("$.data.passed").value(false));
     }
 
     @Test

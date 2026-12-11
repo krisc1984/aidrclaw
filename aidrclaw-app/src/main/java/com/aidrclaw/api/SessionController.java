@@ -1,6 +1,7 @@
 package com.aidrclaw.api;
 
 import com.aidrclaw.core.entity.FlowSession;
+import com.aidrclaw.core.entity.QualityState;
 import com.aidrclaw.core.plugin.PluginManager;
 import com.aidrclaw.core.service.FlowSessionService;
 import com.aidrclaw.plugin.PluginResult;
@@ -228,19 +229,25 @@ public class SessionController {
                 .orElseThrow(() -> new IllegalArgumentException("会话不存在：" + sessionId));
 
         QualityReport report = qualityInspectionAgent.inspect(session.getSessionId());
+        QualityState state = QualityState.fromReport(report);
+        boolean applicable = state == QualityState.PASSED || state == QualityState.FAILED;
+
         String reportJson = null;
         try {
             reportJson = objectMapper.writeValueAsString(report);
         } catch (Exception e) {
             log.warn("质检报告序列化失败：{}", e.getMessage());
         }
-        flowSessionService.saveQuality(session.getSessionId(),
-                report.getScore(), report.getPassed(), reportJson);
+        flowSessionService.saveQuality(session.getSessionId(), state,
+                applicable ? report.getScore() : null,
+                applicable ? report.getPassed() : null,
+                reportJson);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("sessionId", sessionId);
-        data.put("score", report.getScore());
-        data.put("passed", report.getPassed());
+        data.put("qualityState", state.name());
+        data.put("score", applicable ? report.getScore() : null);
+        data.put("passed", applicable ? report.getPassed() : null);
         data.put("reason", report.getReason());
         data.put("violations", report.getViolations());
         return ApiResponse.ok(data);
@@ -259,6 +266,8 @@ public class SessionController {
         item.put("productCode", session.getProductCode());
         item.put("qualityScore", session.getQualityScore());
         item.put("qualityPassed", session.getQualityPassed());
+        item.put("qualityState", session.getQualityState() != null
+                ? session.getQualityState().name() : QualityState.PENDING.name());
         item.put("hasRecording", session.getRecordingPath() != null);
         item.put("recordingSize", session.getRecordingSize());
         item.put("playUrl", session.getRecordingPath() != null
