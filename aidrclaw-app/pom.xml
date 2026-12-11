@@ -39,6 +39,10 @@
             <groupId>com.aidrclaw</groupId>
             <artifactId>aidrclaw-plugins-ai</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.aidrclaw</groupId>
+            <artifactId>aidrclaw-plugins-flow</artifactId>
+        </dependency>
 
         <!-- Web 容器 -->
         <dependency>
@@ -56,6 +60,13 @@
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-core</artifactId>
+        </dependency>
+
+        <!-- Lombok -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
         </dependency>
 
         <dependency>

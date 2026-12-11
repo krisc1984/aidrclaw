@@ -9,13 +9,21 @@
         <result column="start_time" property="startTime"/>
         <result column="end_time" property="endTime"/>
         <result column="result" property="result"/>
+        <result column="customer_name" property="customerName"/>
+        <result column="product_code" property="productCode"/>
+        <result column="quality_score" property="qualityScore"/>
+        <result column="quality_passed" property="qualityPassed"/>
         <result column="created_at" property="createdAt"/>
         <result column="updated_at" property="updatedAt"/>
     </resultMap>
 
     <insert id="insert" parameterType="com.aidrclaw.core.entity.FlowSession">
-        INSERT INTO flow_session (session_id, state, start_time, end_time, result, created_at, updated_at)
-        VALUES (#{sessionId}, #{state}, #{startTime}, #{endTime}, #{result}, #{createdAt}, #{updatedAt})
+        INSERT INTO flow_session (session_id, state, start_time, end_time, result,
+                                  customer_name, product_code, quality_score, quality_passed,
+                                  created_at, updated_at)
+        VALUES (#{sessionId}, #{state}, #{startTime}, #{endTime}, #{result},
+                #{customerName}, #{productCode}, #{qualityScore}, #{qualityPassed},
+                #{createdAt}, #{updatedAt})
     </insert>
 
     <update id="update" parameterType="com.aidrclaw.core.entity.FlowSession">
@@ -23,6 +31,10 @@
         SET state = #{state},
             end_time = #{endTime},
             result = #{result},
+            customer_name = #{customerName},
+            product_code = #{productCode},
+            quality_score = #{qualityScore},
+            quality_passed = #{qualityPassed},
             updated_at = #{updatedAt}
         WHERE session_id = #{sessionId}
     </update>

@@ -9,6 +9,10 @@ public class FlowSession {
     private LocalDateTime startTime;
     private LocalDateTime endTime;
     private String result;
+    private String customerName;
+    private String productCode;
+    private Integer qualityScore;
+    private Boolean qualityPassed;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -61,6 +65,38 @@ public class FlowSession {
 
     public void setResult(String result) {
         this.result = result;
+    }
+
+    public String getCustomerName() {
+        return customerName;
+    }
+
+    public void setCustomerName(String customerName) {
+        this.customerName = customerName;
+    }
+
+    public String getProductCode() {
+        return productCode;
+    }
+
+    public void setProductCode(String productCode) {
+        this.productCode = productCode;
+    }
+
+    public Integer getQualityScore() {
+        return qualityScore;
+    }
+
+    public void setQualityScore(Integer qualityScore) {
+        this.qualityScore = qualityScore;
+    }
+
+    public Boolean getQualityPassed() {
+        return qualityPassed;
+    }
+
+    public void setQualityPassed(Boolean qualityPassed) {
+        this.qualityPassed = qualityPassed;
     }
 
     public LocalDateTime getCreatedAt() {

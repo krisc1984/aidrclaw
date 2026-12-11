@@ -4,9 +4,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -163,6 +168,43 @@ public class ProcessDefinitionLoader {
         }
     }
     
+    /**
+     * 扫描 classpath:processes/*.yml 并加载全部流程定义
+     *
+     * <p>解析失败的单个文件只记录警告，不影响其余流程的返回。
+     *
+     * @return 流程定义列表（按 processId 排序）
+     */
+    public List<ProcessDefinition> listDefinitions() {
+        List<ProcessDefinition> definitions = new ArrayList<>();
+        try {
+            Resource[] resources = new PathMatchingResourcePatternResolver()
+                    .getResources("classpath*:" + PROCESSES_PATH + "*" + YAML_EXTENSION);
+
+            for (Resource resource : resources) {
+                String filename = resource.getFilename();
+                if (filename == null) {
+                    continue;
+                }
+                String resourcePath = PROCESSES_PATH + filename;
+                try (InputStream inputStream = resource.getInputStream()) {
+                    definitions.add(objectMapper.readValue(inputStream, ProcessDefinition.class));
+                    // 顺带写入缓存，后续按 processId 加载时可直接命中
+                    if (!cache.containsKey(resourcePath)) {
+                        cache.put(resourcePath, definitions.get(definitions.size() - 1));
+                    }
+                } catch (Exception e) {
+                    logger.warn("跳过无法解析的流程定义：{} - {}", resourcePath, e.getMessage());
+                }
+            }
+        } catch (IOException e) {
+            logger.warn("扫描流程定义目录失败：{}", e.getMessage());
+        }
+
+        definitions.sort(Comparator.comparing(ProcessDefinition::getProcessId));
+        return definitions;
+    }
+
     /**
      * 清除缓存
      */
