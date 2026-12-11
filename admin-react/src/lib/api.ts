@@ -104,5 +104,27 @@ export const api = {
     get: (sessionId: string) => request<SessionInfo>(`/sessions/${encodeURIComponent(sessionId)}`),
     create: (payload: { customerName?: string; productCode?: string; sessionId?: string }) =>
       request<SessionInfo>('/sessions', { method: 'POST', body: JSON.stringify(payload) }),
+    start: (sessionId: string, processId: string) =>
+      request<{ sessionId: string; processId: string; currentNodeId: string; state: string }>(
+        `/sessions/${encodeURIComponent(sessionId)}/start`,
+        { method: 'POST', body: JSON.stringify({ processId }) },
+      ),
+    flowStatus: (sessionId: string) =>
+      request<{
+        sessionId: string;
+        processId?: string;
+        state?: string;
+        currentNodeId?: string;
+        history?: string[];
+      }>(`/sessions/${encodeURIComponent(sessionId)}/flow`),
+    advance: (sessionId: string) =>
+      request<{
+        sessionId: string;
+        nodeId?: string;
+        currentNodeId?: string;
+        processState?: string;
+        success?: boolean;
+        errorMessage?: string;
+      }>(`/sessions/${encodeURIComponent(sessionId)}/advance`, { method: 'POST' }),
   },
 };
