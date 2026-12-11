@@ -29,6 +29,7 @@ export const ClientRecord = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [idCardFile, setIdCardFile] = useState<File | null>(null);
   const [selfieFile, setSelfieFile] = useState<File | null>(null);
+  const [answerFile, setAnswerFile] = useState<File | null>(null);
 
   // 会话详情 + 可用流程定义
   useEffect(() => {
@@ -163,6 +164,32 @@ export const ClientRecord = () => {
     }
   };
 
+  /** 上传客户应答音频并推进：ASR 节点要求入参名为 audioData，用显式 {fileId} 映射 */
+  const submitAnswerAudio = async () => {
+    if (!sessionId || !answerFile) {
+      setNotice('请先选择客户应答音频文件');
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const asset = await api.sessions.uploadAsset(sessionId, answerFile, 'audio', answerFile.name);
+      const inputs = { audioData: { fileId: asset.fileId } };
+      const result = await api.sessions.advance(sessionId, inputs);
+      setFlowStatus(await api.sessions.flowStatus(sessionId));
+      setSession(await api.sessions.get(sessionId));
+      if (result.success === false) {
+        setNotice(`应答识别未通过：${result.errorMessage ?? 'ASR 节点返回失败'}`);
+      } else {
+        setNotice('应答已识别，流程已推进到下一环节');
+      }
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : '上传应答音频失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleStreamReady = (newStream: MediaStream) => {
     setStream(newStream);
   };
@@ -291,6 +318,25 @@ export const ClientRecord = () => {
               </div>
               <Button size="sm" onClick={() => void verifyIdentity()} disabled={busy}>
                 {busy ? '核验中…' : '上传并核验'}
+              </Button>
+            </div>
+
+            {/* 客户应答：音频走 ASR 节点做语音识别 */}
+            <div className="bg-white rounded-lg shadow p-4 space-y-3">
+              <h3 className="font-semibold">客户应答（语音识别）</h3>
+              <p className="text-sm text-gray-600">
+                流程走到「客户应答」环节时，上传客户回答的风险确认语音，后端以
+                <code className="mx-1">audioData</code>
+                作为 ASR 节点入参转写文本，置信度 ≥ 0.8 才会继续。
+              </p>
+              <input
+                type="file"
+                accept="audio/*"
+                className="block w-full text-sm"
+                onChange={e => setAnswerFile(e.target.files?.[0] ?? null)}
+              />
+              <Button size="sm" onClick={() => void submitAnswerAudio()} disabled={busy}>
+                {busy ? '识别中…' : '上传应答音频并推进'}
               </Button>
             </div>
 
