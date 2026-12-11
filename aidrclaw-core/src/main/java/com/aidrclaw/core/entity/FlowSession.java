@@ -13,6 +13,8 @@ public class FlowSession {
     private String productCode;
     private Integer qualityScore;
     private Boolean qualityPassed;
+    /** 质检状态，见 {@link QualityState}；数据库存枚举名 */
+    private QualityState qualityState = QualityState.PENDING;
     private Long recordingFileId;
     private String recordingPath;
     private Long recordingSize;
@@ -102,6 +104,14 @@ public class FlowSession {
 
     public void setQualityPassed(Boolean qualityPassed) {
         this.qualityPassed = qualityPassed;
+    }
+
+    public QualityState getQualityState() {
+        return qualityState;
+    }
+
+    public void setQualityState(QualityState qualityState) {
+        this.qualityState = qualityState;
     }
 
     public Long getRecordingFileId() {

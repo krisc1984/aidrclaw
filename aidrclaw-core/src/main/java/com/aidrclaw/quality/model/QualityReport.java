@@ -56,6 +56,14 @@ public class QualityReport {
     private Long timestamp;
     
     /**
+     * 是否属于「不适用质检」（如没有对话/录制，缺少质检前置条件）。
+     *
+     * <p>为 false 时 score / passed 无意义，调用方应记为 SKIPPED 而不是不通过。</p>
+     */
+    @Builder.Default
+    private Boolean applicable = true;
+
+    /**
      * 会话 ID
      */
     private String sessionId;
@@ -64,7 +72,18 @@ public class QualityReport {
      * 设置不通过
      */
     public void setFailed(String reason) {
+        this.applicable = true;
         this.passed = false;
+        this.reason = reason;
+    }
+
+    /**
+     * 标记为不适用质检：没有分数，也不算不通过
+     */
+    public void setSkipped(String reason) {
+        this.applicable = false;
+        this.score = null;
+        this.passed = null;
         this.reason = reason;
     }
     

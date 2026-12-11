@@ -13,6 +13,7 @@
         <result column="product_code" property="productCode"/>
         <result column="quality_score" property="qualityScore"/>
         <result column="quality_passed" property="qualityPassed"/>
+        <result column="quality_state" property="qualityState"/>
         <result column="recording_file_id" property="recordingFileId"/>
         <result column="recording_path" property="recordingPath"/>
         <result column="recording_size" property="recordingSize"/>
@@ -25,11 +26,13 @@
     <insert id="insert" parameterType="com.aidrclaw.core.entity.FlowSession">
         INSERT INTO flow_session (session_id, state, start_time, end_time, result,
                                   customer_name, product_code, quality_score, quality_passed,
+                                  quality_state,
                                   recording_file_id, recording_path, recording_size, recording_mime,
                                   quality_report,
                                   created_at, updated_at)
         VALUES (#{sessionId}, #{state}, #{startTime}, #{endTime}, #{result},
                 #{customerName}, #{productCode}, #{qualityScore}, #{qualityPassed},
+                #{qualityState},
                 #{recordingFileId}, #{recordingPath}, #{recordingSize}, #{recordingMime},
                 #{qualityReport},
                 #{createdAt}, #{updatedAt})
@@ -44,6 +47,7 @@
             product_code = #{productCode},
             quality_score = #{qualityScore},
             quality_passed = #{qualityPassed},
+            quality_state = #{qualityState},
             recording_file_id = #{recordingFileId},
             recording_path = #{recordingPath},
             recording_size = #{recordingSize},

@@ -1,10 +1,12 @@
 package com.aidrclaw.quality.trigger;
 
+import com.aidrclaw.core.entity.QualityState;
+import com.aidrclaw.core.service.FlowSessionService;
 import com.aidrclaw.quality.agent.QualityInspectionAgent;
 import com.aidrclaw.quality.model.QualityReport;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
@@ -26,8 +28,17 @@ public class QualityInspectionTrigger {
      */
     private static final int DEFAULT_TIMEOUT_SECONDS = 180;
     
-    @Autowired
-    private QualityInspectionAgent qualityInspectionAgent;
+    private final QualityInspectionAgent qualityInspectionAgent;
+    private final FlowSessionService flowSessionService;
+    private final ObjectMapper objectMapper;
+
+    public QualityInspectionTrigger(QualityInspectionAgent qualityInspectionAgent,
+                                    FlowSessionService flowSessionService,
+                                    ObjectMapper objectMapper) {
+        this.qualityInspectionAgent = qualityInspectionAgent;
+        this.flowSessionService = flowSessionService;
+        this.objectMapper = objectMapper;
+    }
     
     /**
      * 触发质检（异步执行）
@@ -41,31 +52,49 @@ public class QualityInspectionTrigger {
         try {
             QualityReport report = qualityInspectionAgent.inspectWithTimeout(
                     sessionId, DEFAULT_TIMEOUT_SECONDS);
-            
-            if (report.getPassed()) {
-                logger.info("Quality inspection PASSED for session {}: score={}", 
+            QualityState state = QualityState.fromReport(report);
+
+            if (state == QualityState.SKIPPED) {
+                logger.info("Quality inspection skipped for session {}: {}", sessionId, report.getReason());
+            } else if (state == QualityState.PASSED) {
+                logger.info("Quality inspection PASSED for session {}: score={}",
                         sessionId, report.getScore());
             } else {
-                logger.warn("Quality inspection FAILED for session {}: score={}, reason={}", 
+                logger.warn("Quality inspection FAILED for session {}: score={}, reason={}",
                         sessionId, report.getScore(), report.getReason());
             }
-            
-            // TODO: 保存质检报告到数据库
-            // TODO: 发送通知给管理员
-            
+
+            persist(sessionId, state, report);
+
         } catch (Exception e) {
             logger.error("Quality inspection trigger failed for session {}: {}", sessionId, e.getMessage());
         }
     }
     
     /**
-     * 触发质检（同步执行，用于测试）
+     * 触发质检（同步执行）
      * 
      * @param sessionId 会话 ID
      * @return 质检报告
      */
     public QualityReport triggerInspectionSync(String sessionId) {
         logger.info("Triggering synchronous quality inspection for session: {}", sessionId);
-        return qualityInspectionAgent.inspectWithTimeout(sessionId, DEFAULT_TIMEOUT_SECONDS);
+        QualityReport report = qualityInspectionAgent.inspectWithTimeout(sessionId, DEFAULT_TIMEOUT_SECONDS);
+        persist(sessionId, QualityState.fromReport(report), report);
+        return report;
+    }
+
+    private void persist(String sessionId, QualityState state, QualityReport report) {
+        boolean applicable = state == QualityState.PASSED || state == QualityState.FAILED;
+        String json = null;
+        try {
+            json = objectMapper.writeValueAsString(report);
+        } catch (Exception e) {
+            logger.warn("质检报告序列化失败：{}", e.getMessage());
+        }
+        flowSessionService.saveQuality(sessionId, state,
+                applicable ? report.getScore() : null,
+                applicable ? report.getPassed() : null,
+                json);
     }
 }

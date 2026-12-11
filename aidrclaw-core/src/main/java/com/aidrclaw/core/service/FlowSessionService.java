@@ -1,6 +1,7 @@
 package com.aidrclaw.core.service;
 
 import com.aidrclaw.core.entity.FlowSession;
+import com.aidrclaw.core.entity.QualityState;
 import com.aidrclaw.core.mapper.FlowSessionMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -93,16 +94,22 @@ public class FlowSessionService {
     }
 
     /**
-     * 写入质检结果（由质检接口调用）。
+     * 写入质检结果。
+     *
+     * <p>分数与通过标记跟随状态：{@link QualityState#SKIPPED}（不适用）时两者都为 null，
+     * 避免没有质检条件的会话被算成 0 分不通过。</p>
      */
     @Transactional
-    public boolean saveQuality(String sessionId, Integer score, Boolean passed, String reportJson) {
+    public boolean saveQuality(String sessionId, QualityState state, Integer score,
+                               Boolean passed, String reportJson) {
         FlowSession existing = flowSessionMapper.selectBySessionId(sessionId);
         if (existing == null) {
             return false;
         }
-        existing.setQualityScore(score);
-        existing.setQualityPassed(passed);
+        existing.setQualityState(state != null ? state : QualityState.PENDING);
+        boolean applicable = state == QualityState.PASSED || state == QualityState.FAILED;
+        existing.setQualityScore(applicable ? score : null);
+        existing.setQualityPassed(applicable ? passed : null);
         existing.setQualityReport(reportJson);
         existing.setUpdatedAt(LocalDateTime.now());
         flowSessionMapper.update(existing);

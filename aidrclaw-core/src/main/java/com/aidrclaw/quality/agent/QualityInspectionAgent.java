@@ -53,7 +53,8 @@ public class QualityInspectionAgent {
         DialogState state = dialogTreeManager.getCurrentState(sessionId);
         if (state == null) {
             logger.warn("No dialog state found for session: {}", sessionId);
-            return createTimeoutReport(sessionId, "未找到对话状态");
+            // 没有对话记录时质检无从下手，属于「不适用」而不是「不通过」
+            return createSkippedReport(sessionId, "未找到对话状态，无可质检内容");
         }
         
         try {
@@ -83,13 +84,28 @@ public class QualityInspectionAgent {
     }
     
     /**
-     * 创建超时报告
+     * 创建超时/异常报告（属于质检失败，计 0 分不通过）
      */
     private QualityReport createTimeoutReport(String sessionId, String reason) {
         return QualityReport.builder()
                 .sessionId(sessionId)
                 .score(0)
                 .passed(false)
+                .applicable(true)
+                .reason(reason)
+                .timestamp(System.currentTimeMillis())
+                .build();
+    }
+
+    /**
+     * 创建「不适用质检」报告：没有分数，也不计入不通过
+     */
+    private QualityReport createSkippedReport(String sessionId, String reason) {
+        return QualityReport.builder()
+                .sessionId(sessionId)
+                .applicable(false)
+                .score(null)
+                .passed(null)
                 .reason(reason)
                 .timestamp(System.currentTimeMillis())
                 .build();
